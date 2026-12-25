@@ -63,6 +63,6 @@ if [ -f "$APP_DIR/.env" ]; then
     systemctl --no-pager --lines=5 status "$SERVICE" || true
     echo "✅ Bot ishga tushdi"
 else
-    echo "✅ O'rnatildi. Endi .env faylini $APP_DIR ga yuklang (README, «Serverga qo'yish»)."
+    echo "✅ O'rnatildi. Endi .env faylini $APP_DIR ga yuklang (README, «Server» bo'limi)."
 fi
 echo "Mini app manzili (.env dagi WEBAPP_URL): https://$HOST"
