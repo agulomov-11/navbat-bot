@@ -138,6 +138,11 @@ Bot sartaroshxona va quiz botlari turgan Hetzner serverida ishlaydi, kompyuter o
 | Xizmat | `navbat-bot` (systemd), https: Caddy (`/etc/caddy/sites/navbat.caddy`) |
 | Kirish | `ssh -i ~/.ssh/quizbot_server root@95.217.239.52` |
 
+**BotFather → Main App** manzili: `https://agulomov-11.github.io/navbat-bot/` (GitHub Pages, `docs/index.html`).
+Telegram sslip.io manzilini Main App uchun qabul qilmadi, shuning uchun Pages sahifasi bemorni darhol serverdagi
+mini app'ga o'tkazadi (Telegram ma'lumotlari manzil bilan birga o'tadi). Bemorlarga link:
+https://t.me/bemorlar_navbati_bot?startapp
+
 **Kodni yangilash:** o'zgarishni GitHub'ga (`main`) yuklang, keyin serverda:
 ```bash
 bash /opt/navbat-bot/deploy/update.sh
