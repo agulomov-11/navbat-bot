@@ -1,0 +1,9 @@
+# Mini app va uning API si. Caddy https sertifikatini o'zi oladi va so'rovni botga uzatadi.
+# Bot faqat 127.0.0.1:8790 da tinglaydi, tashqaridan to'g'ridan-to'g'ri kirib bo'lmaydi.
+__HOST__ {
+	encode gzip
+	request_body {
+		max_size 64KB
+	}
+	reverse_proxy 127.0.0.1:8790
+}

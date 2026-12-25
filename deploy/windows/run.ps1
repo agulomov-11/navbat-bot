@@ -10,6 +10,14 @@ Set-Location $root
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $Host.UI.RawUI.WindowTitle = 'Poliklinika navbat boti - YOPMANG'
 
+# Bot serverga ko'chirilgan bo'lsa, kompyuterda yoqilmaydi: bitta token ikki joyda ishlay olmaydi,
+# kompyuterdagi eski baza ham serverdagi yangi bazani "eskirtirib" yuboradi.
+if (Test-Path (Join-Path $root 'data\serverda.txt')) {
+    Write-Host 'Bot serverda ishlayapti, kompyuterda yoqilmaydi (data\serverda.txt).'
+    Start-Sleep -Seconds 10
+    exit
+}
+
 $mutex = New-Object System.Threading.Mutex($false, 'Local\PoliklinikaNavbatBot')
 $owned = $false
 try { $owned = $mutex.WaitOne(0) } catch [System.Threading.AbandonedMutexException] { $owned = $true }

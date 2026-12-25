@@ -1,0 +1,4 @@
+# Server skriptlari Linux'da ishlaydi: qator oxiri doim LF bo'lsin
+*.sh text eol=lf
+*.service text eol=lf
+Caddyfile text eol=lf

@@ -50,10 +50,12 @@ Rolni faqat admin beradi: shifokor o'zi ariza bera oladi, lekin admin tasdiqlama
 ## Birinchi sozlash (admin bo'lish)
 
 1. Botga `/start` yozing: bot sizning Telegram ID raqamingizni aytadi.
-2. `.env` faylini oching va `ADMIN_ID=` qatoriga shu raqamni yozing.
-3. Botni qayta ishga tushiring (pastda yozilgan). Endi ilovani ochsangiz, admin ekrani chiqadi.
+2. Serverdagi `/opt/navbat-bot/.env` faylida `ADMIN_ID=` qatoriga shu raqamni yozing.
+3. Botni qayta yoqing: `systemctl restart navbat-bot`. Endi ilovani ochsangiz, admin ekrani chiqadi.
 
-## Kompyuterda ishga tushirish
+## Kompyuterda ishga tushirish (sinash uchun)
+
+Bot hozir serverda ishlaydi (pastda «Server»). Kompyuterda faqat sinash uchun, boshqa test bot tokeni bilan yoqing.
 
 Kerak: **Node.js 20.12 yoki yangisi** (https://nodejs.org).
 
@@ -106,7 +108,8 @@ src/
     notifier.ts      xabar yuborish
 public/              mini app: index.html, style.css, app.js (kutubxonasiz JavaScript)
 test/                avtomatik testlar (vitest)
-deploy/windows/      kompyuterda doimiy ishlatish skriptlari
+deploy/              server: install.sh, update.sh, systemd xizmati, Caddy
+deploy/windows/      kompyuterda ishlatish skriptlari
 ```
 
 ### Muhim qarorlar
@@ -124,20 +127,47 @@ deploy/windows/      kompyuterda doimiy ishlatish skriptlari
   keyingi bo'lib chaqiriladi.
 - **Tanaffus**: kutayotganlarga xabar boradi, yangi navbat vaqtincha yopiladi.
 
-## Serverga qo'yish (keyinroq)
+## Server (bot hozir shu yerda ishlaydi)
 
-1. O'zbekistondagi server oling (qonun bo'yicha fuqarolarning shaxsiy ma'lumoti O'zbekistonda saqlanishi kerak,
-   haqiqiy bemorlardan oldin tekshiring). Ubuntu, Node.js 20+.
-2. Loyihani serverga ko'chiring, `.env` ni to'ldiring:
-   - `WEBAPP_URL=https://navbat.sizningdomen.uz` (doimiy manzil, https bilan; masalan Caddy orqali);
-   - xohlasangiz `DATABASE_URL=postgres://...` (bo'sh qolsa, `data/pgdata` ishlatiladi).
-3. `npm install`, keyin `npm start` ni doimiy ishlatish (systemd yoki pm2).
-4. Caddy/nginx `https://navbat...` → `http://127.0.0.1:8790` ga yo'naltiradi.
+Bot sartaroshxona va quiz botlari turgan Hetzner serverida ishlaydi, kompyuter o'chsa ham to'xtamaydi.
+
+| | |
+|---|---|
+| Mini app manzili (o'zgarmaydi) | https://navbat.95-217-239-52.sslip.io |
+| Papka | `/opt/navbat-bot` (baza: `data/pgdata`, sozlama: `.env`) |
+| Xizmat | `navbat-bot` (systemd), https: Caddy (`/etc/caddy/sites/navbat.caddy`) |
+| Kirish | `ssh -i ~/.ssh/quizbot_server root@95.217.239.52` |
+
+**Kodni yangilash:** o'zgarishni GitHub'ga (`main`) yuklang, keyin serverda:
+```bash
+bash /opt/navbat-bot/deploy/update.sh
+```
+
+**Log (nima bo'layotgani):** `journalctl -u navbat-bot -f` yoki `/opt/navbat-bot/data/bot.log`.
+
+**Qayta yoqish / to'xtatish:** `systemctl restart navbat-bot` / `systemctl stop navbat-bot`.
+
+**Yangi serverga o'rnatish** (root sifatida): `deploy/install.sh` hammasini qiladi: Node.js, kod, xizmat, https manzil.
+```bash
+curl -fsSL https://raw.githubusercontent.com/agulomov-11/navbat-bot/main/deploy/install.sh | bash
+```
+So'ng `.env` ni `/opt/navbat-bot` ga yuklab (`WEBAPP_URL` ga skript aytgan manzilni yozing), skriptni qayta ishga tushiring.
+
+**Kompyuterda yoqilmaydi:** kompyuterdagi `data/serverda.txt` fayli `start-bot.bat` ni to'xtatadi, chunki bitta token
+ikki joyda ishlay olmaydi. Kompyuterga qaytarish kerak bo'lsa: serverdagi botni to'xtating, bazani ko'chirib oling,
+shu faylni o'chiring.
+
+> Qonun: O'zbekiston fuqarolarining shaxsiy ma'lumoti O'zbekistondagi serverda saqlanishi kerak.
+> Hetzner serveri Finlyandiyada. Haqiqiy bemorlardan oldin buni tekshiring.
 
 ## Zaxira nusxa
 
-Baza `data/pgdata` papkasida. Nusxa olish uchun: botni to'xtating (oynani yoping), `data/pgdata` papkasini
-boshqa joyga nusxalang, botni qayta yoqing. Haftasiga kamida bir marta qiling.
+Baza serverda `/opt/navbat-bot/data/pgdata` papkasida. Nusxa olish (o'z kompyuteringizdan):
+```bash
+ssh -i ~/.ssh/quizbot_server root@95.217.239.52 "systemctl stop navbat-bot && tar czf /root/navbat-baza.tgz -C /opt/navbat-bot/data pgdata && systemctl start navbat-bot"
+scp -i ~/.ssh/quizbot_server root@95.217.239.52:/root/navbat-baza.tgz .
+```
+Haftasiga kamida bir marta qiling.
 
 ## Maxfiylik
 
