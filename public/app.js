@@ -36,6 +36,7 @@ function h(tag, props, ...children) {
 const ICON = {
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
+  home: '<path d="M3 11l9-7 9 7M5 9.5V20h5v-6h4v6h5V9.5"/>',
   chevron: '<path d="M9 5l7 7-7 7"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
   moon: '<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>',
@@ -227,8 +228,12 @@ function go(screen, ...args) { nav.stack.push([screen, args]); render(); }
 function replace(screen, ...args) { nav.stack[nav.stack.length - 1] = [screen, args]; render(); }
 function reset(screen, ...args) { nav.stack = [[screen, args]]; render(); }
 function back() {
-  if (nav.stack.length > 1) { nav.stack.pop(); render(); }
+  if (nav.stack.length > 1) { haptic("light"); nav.stack.pop(); render(); }
   else if (tg) tg.close();
+}
+/** Bosh sahifaga: to'plamning birinchi ekraniga qaytadi. */
+function home() {
+  if (nav.stack.length > 1) { haptic("light"); nav.stack = [nav.stack[0]]; render(); }
 }
 
 async function render() {
@@ -267,15 +272,42 @@ function view(s, { sub = "mini ilova", tone = "", body = [], foot = [] }) {
   paintTelegramColors();
 }
 
+/**
+ * Tepadagi tugmalar: ichkarida bo'lsa "‹ Orqaga" (yozuvi bilan, ko'rinib tursin),
+ * 2 qadamdan chuqur bo'lsa yana "Bosh sahifa" (uycha). Telegram'ning o'z orqaga tugmasi ham ishlaydi.
+ */
 function paintNav() {
   const canBack = nav.stack.length > 1;
   const button = $("nav");
-  button.replaceChildren(icon(canBack ? "back" : "close", 26));
+  if (canBack) button.replaceChildren(icon("back", 24), "Orqaga");
+  else button.replaceChildren(icon("close", 24));
+  button.classList.toggle("with-text", canBack);
   button.setAttribute("aria-label", canBack ? "Orqaga" : "Yopish");
+  $("home").hidden = nav.stack.length <= 2;
   if (tg && tg.BackButton) canBack ? tg.BackButton.show() : tg.BackButton.hide();
 }
 $("nav").addEventListener("click", back);
+$("home").replaceChildren(icon("home", 24));
+$("home").addEventListener("click", home);
 if (tg && tg.BackButton) tg.BackButton.onClick(back);
+
+// Kompyuterda Esc tugmasi ham orqaga qaytaradi (yozuv maydonida emas bo'lsa)
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && nav.stack.length > 1 && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) back();
+});
+
+// Telefonda ekranning chap chetidan o'ngga surilsa, orqaga qaytadi (iPhone'dagidek)
+let swipe = null;
+document.addEventListener("touchstart", (e) => {
+  const t = e.touches[0];
+  swipe = e.touches.length === 1 && t.clientX < 28 && nav.stack.length > 1 ? { x: t.clientX, y: t.clientY } : null;
+}, { passive: true });
+document.addEventListener("touchend", (e) => {
+  if (!swipe) return;
+  const t = e.changedTouches[0];
+  if (t.clientX - swipe.x > 80 && Math.abs(t.clientY - swipe.y) < 60) back();
+  swipe = null;
+}, { passive: true });
 
 async function loadMe() {
   app.me = await get("/me");
@@ -1119,6 +1151,8 @@ paintTheme();
 if (tg) {
   tg.ready();
   tg.expand();
+  // Ro'yxatni pastga surganda mini app tasodifan yopilib ketmasin (Telegram 7.7+)
+  if (tg.isVersionAtLeast && tg.isVersionAtLeast("7.7") && tg.disableVerticalSwipes) tg.disableVerticalSwipes();
   tg.onEvent("themeChanged", paintTheme);
 }
 if (tg && tg.initData) reset(screenHome);
