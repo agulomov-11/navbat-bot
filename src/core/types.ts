@@ -1,0 +1,100 @@
+// Dastur bo'ylab ishlatiladigan turlar.
+
+export type Role = "bemor" | "shifokor" | "registratura" | "admin";
+
+export const ROLES: Role[] = ["bemor", "shifokor", "registratura", "admin"];
+
+export interface User {
+  id: number;
+  telegramId: number;
+  fullName: string;
+  phone: string | null;
+  role: Role;
+}
+
+export interface Department {
+  id: number;
+  name: string;
+  icon: string;
+  hint: string; // bemorga oddiy izoh, masalan "Tish olish"
+  section: string; // bosh sahifadagi katta tugma: "Stomatologiya", "Pediatriya"...
+}
+
+export interface Doctor {
+  id: number;
+  fullName: string;
+  departmentId: number;
+  departmentName: string;
+  room: string;
+  userId: number | null;
+  /** false bo'lsa: "Bugun qabul yo'q" */
+  accepting: boolean;
+  onBreak: boolean;
+  /** Bugun kutayotganlar soni */
+  waiting: number;
+  /** Hozir xonada turgan bemorning raqami */
+  current: number | null;
+}
+
+/** Shifokorning o'zi bergan ariza (admin tasdiqlashini kutadi). */
+export interface DoctorRequest {
+  id: number;
+  fullName: string;
+  phone: string | null;
+  telegramId: number;
+  departmentId: number;
+  departmentName: string;
+  room: string;
+}
+
+/** waiting = kutmoqda, called = xonada, done = qabul tugadi, no_show = kelmadi, cancelled = bekor */
+export type TicketStatus = "waiting" | "called" | "done" | "no_show" | "cancelled";
+
+export interface Ticket {
+  id: number;
+  doctorId: number;
+  number: number;
+  userId: number | null;
+  patientName: string;
+  patientPhone: string | null;
+  status: TicketStatus;
+}
+
+/** Bemor ekrani uchun: navbat + shifokor ma'lumoti + oldida necha kishi. */
+export interface TicketView extends Ticket {
+  doctorName: string;
+  departmentName: string;
+  room: string;
+  doctorOnBreak: boolean;
+  /** Oldida kutayotganlar soni (xonadagi odam hisobga kirmaydi). */
+  ahead: number;
+}
+
+export interface DoctorQueue {
+  doctor: Doctor;
+  current: Ticket | null;
+  waiting: Ticket[];
+  noShow: Ticket[];
+}
+
+/**
+ * Botdan chatga yuboriladigan xabar.
+ * come    = oldida 2-3 kishi qoldi, klinikaga yetib keling
+ * ready   = oldida 0-1 kishi qoldi, eshik oldida kuting
+ * your_turn = hozir kiring
+ * skipped = kelmadi deb belgilandi
+ * returned = navbatga qaytarildi
+ * cancelled = registratura bekor qildi
+ * break / resumed = shifokor tanaffusga chiqdi / qaytdi
+ */
+export type NoticeKind = "come" | "ready" | "your_turn" | "skipped" | "returned" | "cancelled" | "break" | "resumed";
+
+export interface Notice {
+  telegramId: number;
+  kind: NoticeKind;
+  ticketId: number;
+  number: number;
+  room: string;
+  doctorName: string;
+  ahead: number;
+}

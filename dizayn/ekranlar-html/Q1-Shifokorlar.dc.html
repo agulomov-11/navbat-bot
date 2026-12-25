@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<title>Admin: shifokorlar</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600;700;800&amp;family=Unbounded:wght@800&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0b47c2}a:hover{color:#08348f}
+.day{--bg:#eaf0fb;--ink:#0d1830;--mu:#525b70;--card:#fff;--bl:#0b47c2;--ac:#0b47c2;--bd:#8b9bbd;--dim:#d5deef;--chat:#dbe5f7;--deep:#08348f;color-scheme:light}
+.night{--bg:#0b1222;--ink:#f1f5ff;--mu:#aab6d0;--card:#1a2540;--bl:#1d52c4;--ac:#8fb4ff;--bd:#62749c;--dim:#2a3757;--chat:#0b1222;--deep:#143c94;color-scheme:dark}
+::placeholder{color:var(--mu);opacity:1}
+.sun,.moon{display:none}.day .sun,.night .moon{display:flex}
+</style>
+</helmet>
+<div class="{{ mode }}" style="width: 390px; height: 844px; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; background: var(--bg); color: var(--ink); font-family: Golos Text, Arial, sans-serif"><div style="flex: none; height: 56px; background: var(--card); color: var(--ink); padding: 0 8px; display: flex; align-items: center; gap: 4px"><button type="button" aria-label="Yopish" style="width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; background: none; border: 0; padding: 0"><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M6 6l12 12M18 6L6 18"></path></svg></button><div style="font-size: 18px; font-weight: 700">Poliklinika navbati<div style="font-size: 14px; font-weight: 400; color: var(--mu)">admin</div></div><button type="button" aria-label="{{ label }}" onClick="{{ flip }}" style="flex: none; margin-left: auto; min-width: 76px; height: 44px; border: 0; border-radius: 22px; background: var(--dim); color: var(--ink); display: flex; align-items: center; justify-content: center; gap: 6px; font: 700 15px/1 Golos Text, Arial, sans-serif; cursor: pointer"><span class="sun" style="align-items: center; gap: 6px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><circle cx="12" cy="12" r="4"></circle><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"></path></svg>Kun</span><span class="moon" style="align-items: center; gap: 6px"><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"></path></svg>Tun</span></button></div><div style="flex: 1 1 0; min-height: 0; box-sizing: border-box; padding: 18px 16px 20px; display: flex; flex-direction: column; gap: 16px"><div><h1 style="margin: 0; font-size: 30px; line-height: 1.15; font-weight: 800">Shifokorlar</h1><p style="margin: 6px 0 0; font-size: 17px; line-height: 1.4; color: var(--mu)">5 ta</p></div><a href="Q2-Qoshish.dc.html" style="width: 100%; min-height: 68px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 8px 16px; border: 0; border-radius: 18px; background: var(--bl); color: #fff; font: 700 21px/1.2 Golos Text, Arial, sans-serif; text-decoration: none; cursor: pointer; ">Shifokor qo‘shish</a><div style="display: flex; flex-direction: column; gap: 10px"><a href="Q2-Qoshish.dc.html" style="width: 100%; min-height: 74px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; text-align: left; padding: 10px 16px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); font: 400 17px/1.3 Golos Text, Arial, sans-serif; text-decoration: none"><div style="flex: 1 1 0; min-width: 0"><div style="font-size: 19px; font-weight: 700">Karimova Dilnoza</div><div style="color: var(--mu)">LOR, 12-xona</div></div><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mu)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 5l7 7-7 7"></path></svg></a><a href="Q2-Qoshish.dc.html" style="width: 100%; min-height: 74px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; text-align: left; padding: 10px 16px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); font: 400 17px/1.3 Golos Text, Arial, sans-serif; text-decoration: none"><div style="flex: 1 1 0; min-width: 0"><div style="font-size: 19px; font-weight: 700">Yusupov Anvar</div><div style="color: var(--mu)">LOR, 14-xona</div></div><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mu)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 5l7 7-7 7"></path></svg></a><a href="Q2-Qoshish.dc.html" style="width: 100%; min-height: 74px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; text-align: left; padding: 10px 16px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); font: 400 17px/1.3 Golos Text, Arial, sans-serif; text-decoration: none"><div style="flex: 1 1 0; min-width: 0"><div style="font-size: 19px; font-weight: 700">Aliyev Bahrom</div><div style="color: var(--mu)">LOR, 15-xona</div></div><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mu)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 5l7 7-7 7"></path></svg></a><a href="Q2-Qoshish.dc.html" style="width: 100%; min-height: 74px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; text-align: left; padding: 10px 16px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); font: 400 17px/1.3 Golos Text, Arial, sans-serif; text-decoration: none"><div style="flex: 1 1 0; min-width: 0"><div style="font-size: 19px; font-weight: 700">Ismoilova Gulnora</div><div style="color: var(--mu)">Terapevt, 3-xona</div></div><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mu)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 5l7 7-7 7"></path></svg></a><a href="Q2-Qoshish.dc.html" style="width: 100%; min-height: 74px; box-sizing: border-box; display: flex; align-items: center; gap: 14px; text-align: left; padding: 10px 16px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); font: 400 17px/1.3 Golos Text, Arial, sans-serif; text-decoration: none"><div style="flex: 1 1 0; min-width: 0"><div style="font-size: 19px; font-weight: 700">Nazarov Botir</div><div style="color: var(--mu)">Ko‘z, 20-xona</div></div><svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="var(--mu)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex: none"><path d="M9 5l7 7-7 7"></path></svg></a></div><div style="flex: 1 1 0"></div><a href="Q3-Rol.dc.html" style="width: 100%; min-height: 58px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 8px 16px; border: 0; border-radius: 18px; background: var(--card); color: var(--ink); font: 700 18px/1.2 Golos Text, Arial, sans-serif; text-decoration: none; cursor: pointer; ">Xodimlar va rollar</a></div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+constructor(p) {
+super(p);
+let night = false;
+try { night = localStorage.getItem('navbat-tun') === '1'; } catch (e) {}
+this.state = { night };
+}
+renderVals() {
+const night = this.state.night;
+return {
+mode: night ? 'night' : 'day',
+label: night ? 'Kunduzgi rejimga o‘tish' : 'Tungi rejimga o‘tish',
+flip: () => {
+try { localStorage.setItem('navbat-tun', night ? '0' : '1'); } catch (e) {}
+this.setState({ night: !night });
+}
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+{
+  "name": "poliklinika-navbat",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Stomatologiya klinikasi uchun Telegram navbat boti va mini app",
+  "type": "module",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "tsx src/main.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.2.17",
+    "express": "^5.3.0",
+    "grammy": "^1.48.0",
+    "pg": "^8.13.1",
+    "tsx": "^4.23.16"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.11.10",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

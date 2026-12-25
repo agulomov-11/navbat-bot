@@ -1,0 +1,146 @@
+// Mini app uchun API. Sahifa har so'rovda "X-Init-Data" sarlavhasini yuboradi,
+// server uni tekshiradi va foydalanuvchi ID sini O'ZI aniqlaydi.
+// Rol (bemor/shifokor/registratura/admin) QueueService ichida har amalda tekshiriladi.
+
+import express, { type NextFunction, type Request, type Response } from "express";
+import { AppError } from "../core/errors.js";
+import type { QueueService } from "../core/queue.js";
+import type { Notice } from "../core/types.js";
+import { notifyAdminsAboutRequest, notifyDecision } from "../bot/bot.js";
+import type { Notifier } from "../bot/notifier.js";
+import { verifyInitData } from "./initData.js";
+
+type Handler = (tg: number, body: any, req: Request) => Promise<unknown>;
+
+export function createApp(opts: {
+  q: QueueService;
+  notifier: Notifier;
+  botToken: string;
+  publicDir: string;
+}): express.Express {
+  const { q, notifier, botToken } = opts;
+  const app = express();
+  app.disable("x-powered-by");
+  app.use(express.json({ limit: "20kb" }));
+
+  // Tunnel ishlayaptimi, tekshirish uchun
+  app.get("/health", (_req, res) => res.json({ service: "poliklinika", ok: true }));
+
+  // Mini app fayllari. no-cache: yangilangan kod telefonda darrov ko'rinadi.
+  app.use(express.static(opts.publicDir, { setHeaders: (res) => res.setHeader("Cache-Control", "no-cache") }));
+
+  /** Xabarlarni orqada yuboramiz: javob bemorga kutmasdan qaytadi. */
+  const send = (notices: Notice[]) => {
+    if (notices.length) void notifier.sendNotices(notices);
+  };
+
+  const api = express.Router();
+
+  // 1) Kim so'rayapti? Telegram imzosini tekshiramiz.
+  api.use((req, res, next) => {
+    const user = verifyInitData(String(req.header("x-init-data") ?? ""), botToken);
+    if (!user) {
+      res.status(401).json({ error: "NO_AUTH", message: "Ilovani Telegram bot orqali oching." });
+      return;
+    }
+    res.locals.tg = user;
+    next();
+  });
+
+  /** Har bir yo'lni bir xil tarzda yozish uchun yordamchi. */
+  const route = (method: "get" | "post", path: string, handler: Handler) => {
+    api[method](path, async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const body = method === "get" ? req.query : (req.body ?? {});
+        res.json((await handler(res.locals.tg.id, body, req)) ?? { ok: true });
+      } catch (err) {
+        next(err);
+      }
+    });
+  };
+  const id = (req: Request) => Number(req.params.id);
+
+  // ---------- umumiy ----------
+  route("get", "/me", async (tg) => {
+    const user = await q.getUser(tg);
+    if (!user) return { user: null };
+    return {
+      user,
+      doctor: await q.myDoctorProfile(tg),
+      request: await q.myDoctorRequest(tg),
+      tickets: await q.myTickets(tg),
+    };
+  });
+  route("post", "/register", (tg, b) => q.register(tg, { fullName: b.fullName, phone: b.phone }));
+  route("get", "/departments", () => q.listDepartments());
+  route("get", "/doctors", (_tg, b) => q.listDoctors(b.departmentId ? Number(b.departmentId) : undefined));
+
+  // ---------- bemor ----------
+  route("get", "/tickets", (tg) => q.myTickets(tg));
+  route("post", "/tickets", (tg, b) => q.takeTicket(tg, Number(b.doctorId)));
+  route("post", "/tickets/:id/cancel", async (tg, _b, req) => send(await q.cancelTicket(tg, id(req))));
+
+  // ---------- registratura ----------
+  route("post", "/walkin", (tg, b) =>
+    q.takeTicketForWalkIn(tg, Number(b.doctorId), { fullName: b.fullName, phone: b.phone }),
+  );
+  route("get", "/queue", (tg, b) => q.doctorQueue(tg, b.doctorId ? Number(b.doctorId) : undefined));
+  route("post", "/tickets/:id/return", async (tg, _b, req) => send(await q.returnTicket(tg, id(req))));
+
+  // ---------- shifokor ----------
+  route("post", "/doctor/next", async (tg) => {
+    const r = await q.callNext(tg);
+    send(r.notices);
+    return { current: r.current };
+  });
+  route("post", "/doctor/noshow", async (tg) => {
+    const r = await q.markNoShow(tg);
+    send(r.notices);
+    return { skipped: r.skipped, current: r.current };
+  });
+  route("post", "/doctor/break", async (tg, b) => send(await q.setBreak(tg, Boolean(b.onBreak))));
+  route("post", "/doctor/accepting", (tg, b) => q.setAccepting(tg, Number(b.doctorId), Boolean(b.accepting)));
+  route("post", "/doctor/request", async (tg, b) => {
+    const r = await q.requestDoctor(tg, { departmentId: Number(b.departmentId), room: String(b.room ?? "") });
+    if (!r.approved) void notifyAdminsAboutRequest(q, notifier, r.request);
+    return r;
+  });
+
+  // ---------- admin ----------
+  route("get", "/admin/requests", (tg) => q.listDoctorRequests(tg));
+  route("post", "/admin/requests/:id/approve", async (tg, _b, req) => {
+    const r = await q.approveDoctor(tg, id(req));
+    void notifyDecision(notifier, r, true);
+  });
+  route("post", "/admin/requests/:id/reject", async (tg, _b, req) => {
+    const r = await q.rejectDoctor(tg, id(req));
+    void notifyDecision(notifier, r, false);
+  });
+  route("post", "/admin/doctors", (tg, b) =>
+    q.addDoctor(tg, { fullName: b.fullName, departmentId: Number(b.departmentId), room: String(b.room ?? "") }),
+  );
+  route("post", "/admin/doctors/:id/remove", (tg, _b, req) => q.removeDoctor(tg, id(req)));
+  route("get", "/admin/staff", (tg) => q.listStaff(tg));
+  route("post", "/admin/find-user", (tg, b) => q.findUserByPhone(tg, String(b.phone ?? "")));
+  route("post", "/admin/role", (tg, b) =>
+    q.setRole(tg, {
+      userId: Number(b.userId),
+      role: b.role,
+      doctorId: b.doctorId ? Number(b.doctorId) : undefined,
+    }),
+  );
+
+  app.use("/api", api);
+
+  // Xatolar: AppError foydalanuvchiga o'zbekcha matn bilan, boshqasi umumiy xabar bilan
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof AppError) {
+      res.status(400).json({ error: err.code, message: err.message });
+      return;
+    }
+    console.error("Server xatosi:", err);
+    res.status(500).json({ error: "SERVER", message: "Xatolik yuz berdi. Birozdan keyin qayta urinib ko\u2018ring." });
+  });
+
+  return app;
+}

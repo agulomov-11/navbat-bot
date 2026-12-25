@@ -1,0 +1,10 @@
+node_modules/
+dist/
+# Maxfiy: bot tokeni
+.env
+# Baza (bemorlarning ism va telefoni), tunnel dasturi va loglar
+data/
+*.log
+# Ochiq repoga chiqmaydi: ichki eslatmalar (joy koordinatalari) va haqiqiy joyning xaritasi
+TOPSHIRIQ.md
+3d-xarita/

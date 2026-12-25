@@ -1,0 +1,209 @@
+/* Stomatologiya navbati: mini app ko'rinishi.
+   Ranglar va o'lchamlar dizayn/ekranlar-html dagi maketdan olingan.
+   .day = kunduzgi, .night = tungi rejim. */
+
+.day {
+  --bg: #eaf0fb; --ink: #0d1830; --mu: #525b70; --card: #ffffff; --bl: #0b47c2; --ac: #0b47c2;
+  --bd: #8b9bbd; --dim: #d5deef; --deep: #08348f; --soft: #dce5f6;
+  color-scheme: light;
+}
+.night {
+  --bg: #0b1222; --ink: #f1f5ff; --mu: #aab6d0; --card: #1a2540; --bl: #1d52c4; --ac: #8fb4ff;
+  --bd: #62749c; --dim: #2a3757; --deep: #143c94; --soft: #222f4d;
+  color-scheme: dark;
+}
+:root {
+  --yellow: #ffc814; --green: #0f733a; --red: #c0271d; --dark: #0d1830;
+  --font: "Golos Text", Arial, sans-serif;
+  --num: "Unbounded", "Golos Text", Arial, sans-serif;
+}
+
+/* Kun/tun almashganda yangi rang tugmadan doira bo'lib yoyiladi (app.js: switchTheme).
+   Brauzerning o'z "xira-ochiq" effekti o'chiriladi, doirani o'zimiz chizamiz. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-new(root) { z-index: 1; }
+/* Eski brauzerlar uchun: ranglar shunchaki sekin o'zgaradi */
+.theme-fade, .theme-fade * {
+  transition: background-color .6s ease, color .6s ease, border-color .6s ease, fill .6s ease !important;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--bg); color: var(--ink); font: 400 17px/1.4 var(--font);
+  -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { opacity: .55; cursor: default; }
+::placeholder { color: var(--mu); opacity: 1; }
+:focus-visible { outline: 3px solid var(--ac); outline-offset: 2px; }
+
+#app { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
+
+/* ---------- yuqori panel ---------- */
+.top {
+  position: sticky; top: 0; z-index: 5; flex: none; height: 56px; padding: 0 8px;
+  display: flex; align-items: center; gap: 4px; background: var(--card);
+}
+.top-title { font-size: 18px; font-weight: 700; line-height: 1.2; min-width: 0; }
+.top-sub { font-size: 14px; font-weight: 400; color: var(--mu); }
+.icon-btn {
+  width: 44px; height: 44px; flex: none; border: 0; padding: 0; background: none;
+  display: flex; align-items: center; justify-content: center;
+}
+.theme-btn {
+  margin-left: auto; flex: none; min-width: 76px; height: 44px; padding: 0 12px; border: 0; border-radius: 22px;
+  background: var(--dim); display: flex; align-items: center; justify-content: center; gap: 6px; font-weight: 700; font-size: 15px;
+}
+svg { flex: none; }
+
+/* ---------- asosiy qism ---------- */
+#main {
+  flex: 1 1 auto; padding: 18px 16px 20px; display: flex; flex-direction: column; gap: 16px;
+}
+/* Asosiy tugmalar doim pastda ko'rinib turadi (ro'yxat uzun bo'lsa ham) */
+#foot {
+  flex: none; position: sticky; bottom: 0; z-index: 4; padding: 10px 16px calc(16px + env(safe-area-inset-bottom));
+  display: flex; flex-direction: column; gap: 10px; background: var(--bg);
+}
+#foot:empty { display: none; }
+.tone-blue #foot { background: var(--bl); }
+.tone-yellow #foot { background: var(--yellow); }
+.tone-green #foot { background: var(--green); }
+.tone-red #foot { background: var(--red); }
+.spacer { flex: 1 1 auto; }
+
+h1 { margin: 0; font-size: 30px; line-height: 1.15; font-weight: 800; }
+.lead { margin: 6px 0 0; font-size: 17px; color: var(--mu); }
+.label { font-size: 17px; font-weight: 700; margin-bottom: -8px; }
+.section { font-size: 16px; font-weight: 700; color: var(--mu); margin-bottom: -6px; }
+.note { font-size: 15px; color: var(--mu); }
+.center { text-align: center; }
+
+/* ---------- tugmalar ---------- */
+.btn {
+  width: 100%; min-height: 58px; padding: 8px 16px; border: 0; border-radius: 18px;
+  display: flex; align-items: center; justify-content: center; gap: 10px; text-align: center;
+  font-weight: 700; font-size: 18px; line-height: 1.2; background: var(--card); color: var(--ink);
+}
+.btn.primary { background: var(--bl); color: #fff; }
+.btn.green { background: var(--green); color: #fff; }
+.btn.red { background: var(--red); color: #fff; }
+.btn.yellow { background: var(--yellow); color: var(--dark); }
+.btn.big { min-height: 76px; font-size: 26px; }
+.btn.small { min-height: 44px; width: auto; padding: 0 16px; font-size: 16px; border-radius: 14px; }
+.btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.link-btn { border: 0; background: none; color: var(--ac); font-weight: 700; padding: 8px; }
+
+/* ---------- kiritish maydonlari ---------- */
+.field {
+  width: 100%; height: 58px; padding: 0 16px; border: 2px solid var(--bd); border-radius: 16px;
+  background: var(--card); font-size: 19px; font-weight: 600;
+}
+.field:focus { border-color: var(--ac); outline: 0; }
+.search { position: relative; }
+.search svg { position: absolute; left: 16px; top: 15px; }
+.search input {
+  width: 100%; height: 56px; border: 0; border-radius: 16px; padding: 0 16px 0 54px; background: var(--card); font-size: 18px;
+}
+.error { color: var(--red); font-weight: 700; }
+.night .error { color: #ff8a80; }
+
+/* ---------- kartalar ---------- */
+.card {
+  border: 0; border-radius: 18px; background: var(--card); padding: 16px 18px; text-align: left; width: 100%;
+  display: flex; align-items: center; gap: 14px;
+}
+.card .grow { flex: 1 1 auto; min-width: 0; }
+.card .name { font-size: 19px; font-weight: 700; }
+.card .meta { font-size: 16px; color: var(--mu); }
+.card.off { background: var(--dim); }
+.card .count { text-align: right; flex: none; }
+.card .count b { display: block; font: 800 30px/1 var(--num); color: var(--ac); }
+.card .count span { font-size: 15px; color: var(--mu); }
+.card .num { font: 800 28px/1 var(--num); color: var(--ac); min-width: 52px; flex: none; }
+.list { display: flex; flex-direction: column; gap: 10px; }
+
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.tile {
+  min-height: 112px; gap: 10px; border: 0; border-radius: 18px; background: var(--card); padding: 14px 16px; text-align: left;
+  display: flex; flex-direction: column; justify-content: space-between; font-size: 19px; font-weight: 700; line-height: 1.15;
+}
+/* Bosh sahifadagi katta bo'lim tugmalari: Stomatologiya (ko'k), Pediatriya (yashil), Oftalmologiya (sariq) */
+.main-tile {
+  width: 100%; min-height: 104px; border: 0; border-radius: 22px; padding: 18px; text-align: left;
+  display: flex; align-items: center; gap: 14px; background: var(--bl); color: #fff;
+}
+.main-tile .grow { flex: 1 1 auto; min-width: 0; }
+.main-tile.green { background: var(--green); }
+.main-tile.yellow { background: var(--yellow); color: var(--dark); }
+.main-tile.yellow .main-tile-icon { background: rgba(13, 24, 48, .1); }
+.main-tile-icon {
+  width: 64px; height: 64px; flex: none; border-radius: 18px; background: rgba(255, 255, 255, .16);
+  display: flex; align-items: center; justify-content: center;
+}
+.main-tile b { display: block; font-size: 22px; line-height: 1.15; }
+.main-tile small { display: block; margin-top: 4px; font-size: 15px; opacity: .85; }
+.tile small { display: block; margin-top: 3px; font-size: 14px; font-weight: 400; line-height: 1.2; color: var(--mu); }
+
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  border: 2px solid var(--bd); border-radius: 14px; background: var(--card); padding: 10px 14px; font-weight: 700;
+}
+.chip.on { border-color: var(--ac); background: var(--bl); color: #fff; }
+
+.tabs { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px; background: var(--dim); padding: 4px; border-radius: 16px; }
+.tabs button { border: 0; background: none; border-radius: 12px; min-height: 44px; font-weight: 700; }
+.tabs button.on { background: var(--card); }
+
+.radio { border: 2px solid transparent; }
+.radio.on { border-color: var(--ac); }
+.radio .dot { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--bd); flex: none; }
+.radio.on .dot { border-color: var(--ac); background: radial-gradient(var(--ac) 45%, transparent 50%); }
+
+/* ---------- rangli to'liq ekranlar (navbat holati) ---------- */
+body.tone-blue, body.tone-blue #app { background: var(--bl); }
+body.tone-yellow, body.tone-yellow #app { background: var(--yellow); }
+body.tone-green, body.tone-green #app { background: var(--green); }
+body.tone-red, body.tone-red #app { background: var(--red); }
+.tone-blue #main, .tone-green #main, .tone-red #main { color: #fff; }
+.tone-yellow #main { color: var(--dark); }
+.hero { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; padding-top: 24px; }
+.hero h2 { margin: 0; font: 800 30px/1.15 var(--num); letter-spacing: -.5px; }
+.hero .big { font: 800 150px/1 var(--num); letter-spacing: -4px; margin: 10px 0; }
+.hero .room { font: 800 36px/1.1 var(--num); }
+.hero .who { font-size: 19px; }
+.hero .msg { font-size: 20px; }
+.box {
+  border-radius: 22px; background: var(--deep); color: #fff; padding: 18px; text-align: center;
+  display: flex; flex-direction: column; gap: 10px; align-items: center;
+}
+.box .title { font: 800 22px/1.2 var(--num); }
+.people { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.siz { background: var(--yellow); color: var(--dark); font-weight: 800; border-radius: 10px; padding: 6px 10px; }
+.bottom-msg { text-align: center; font-size: 18px; }
+
+/* shifokor ekrani */
+.now {
+  border-radius: 22px; background: var(--bl); color: #fff; padding: 20px 20px 22px;
+}
+.now .k { font-size: 17px; font-weight: 700; opacity: .9; }
+.now .n { font: 800 96px/1 var(--num); letter-spacing: -3px; margin: 6px 0 10px; }
+.now .p { font: 800 24px/1.2 var(--num); }
+.now .ph { font-size: 17px; opacity: .95; margin-top: 4px; }
+.skipbar {
+  border-radius: 18px; background: #2a3553; color: #fff; padding: 12px 12px 12px 18px;
+  display: flex; align-items: center; gap: 12px;
+}
+.skipbar .grow { flex: 1; }
+
+/* yuklanmoqda va xabar */
+.loading { margin: auto; color: var(--mu); }
+#toast {
+  position: fixed; left: 16px; right: 16px; bottom: 24px; z-index: 20; padding: 14px 18px; border-radius: 16px;
+  background: var(--dark); color: #fff; font-weight: 600; text-align: center;
+  transform: translateY(calc(100% + 40px)); visibility: hidden; transition: transform .25s, visibility .25s;
+}
+#toast.show { transform: none; visibility: visible; }
+.night #toast { background: #e9efff; color: var(--dark); }

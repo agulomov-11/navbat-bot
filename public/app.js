@@ -1,0 +1,1125 @@
+// Stomatologiya navbati: mini app (Telegram Web App).
+// Oddiy JavaScript, kutubxonasiz. Tuzilishi:
+//   1. Yordamchilar (DOM, ikonkalar, API, xabar)
+//   2. Kun/tun rejimi
+//   3. Ekranlar orasida yurish (navigatsiya)
+//   4. Ekranlar: bemor, shifokor, registratura, admin
+//
+// Muhim: sahifa faqat ko'rsatadi. Kim nima qila olishini server tekshiradi.
+"use strict";
+
+const tg = window.Telegram && window.Telegram.WebApp;
+const $ = (id) => document.getElementById(id);
+
+// =====================================================================
+// 1. YORDAMCHILAR
+// =====================================================================
+
+/** Element yasash: h("div", { class: "card", onclick: fn }, "matn", boshqaElement) */
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (value == null || value === false) continue;
+    if (key === "class") el.className = value;
+    else if (key.startsWith("on")) el.addEventListener(key.slice(2), value);
+    else if (key === "value") el.value = value;
+    else el.setAttribute(key, value === true ? "" : value);
+  }
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false) continue;
+    // Matn har doim textContent sifatida qo'shiladi: bemor ismidagi belgi kod bo'lib ishlamaydi
+    el.append(child instanceof Node ? child : String(child));
+  }
+  return el;
+}
+
+const ICON = {
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  chevron: '<path d="M9 5l7 7-7 7"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/>',
+  moon: '<path d="M20 14A8 8 0 0 1 10 4a8 8 0 1 0 10 10z"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M16 16l5 5"/>',
+  person: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  // yo'nalishlar (bazadagi departments.icon shu nomlardan biri)
+  koz: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
+  chaqaloq: '<circle cx="12" cy="9" r="5"/><path d="M10 9v.01M14 9v.01M5 21c1-4 4-6 7-6s6 2 7 6M12 4c0-1 1-2 2-2"/>',
+  tish: '<path d="M12 6c-2-2-7-2-7 3 0 3 1.5 4 2 8 .3 2.5.8 4 2 4 1.8 0 1-6 3-6s1.2 6 3 6c1.2 0 1.7-1.5 2-4 .5-4 2-5 2-8 0-5-5-5-7-3z"/>',
+  jarroh: '<path d="M18 2l4 4M17 7l3-3M19 9L9 19l-4 1 1-4L16 6zM14 8l2 2M11 11l2 2"/>',
+  toj: '<path d="M3 8l4 4 5-7 5 7 4-4-2 11H5z"/>',
+  breket: '<rect x="3" y="7" width="18" height="10" rx="3"/><path d="M3 12h18M8 10v4M12 10v4M16 10v4"/>',
+  bola: '<circle cx="12" cy="12" r="9"/><path d="M9 10v.01M15 10v.01M8 14c2 3 6 3 8 0"/>',
+  tozalash: '<path d="M11 3l1.8 4.2L17 9l-4.2 1.8L11 15l-1.8-4.2L5 9l4.2-1.8z"/><path d="M18 14l.8 1.7 1.7.8-1.7.8L18 19l-.8-1.7-1.7-.8 1.7-.8z"/>',
+};
+
+/** SVG ikonka (faqat o'zimizning ICON ro'yxatidan, shuning uchun innerHTML xavfsiz). */
+function icon(name, size = 24, color = "currentColor") {
+  const span = document.createElement("span");
+  span.style.display = "inline-flex";
+  span.innerHTML =
+    `<svg aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" ` +
+    `stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[name] || ICON.tish}</svg>`;
+  return span;
+}
+
+/** "+998905550123" -> "+998 90 555 01 23" */
+function formatPhone(phone) {
+  const d = String(phone || "").replace(/\D/g, "");
+  if (d.length !== 12) return phone || "";
+  return `+${d.slice(0, 3)} ${d.slice(3, 5)} ${d.slice(5, 8)} ${d.slice(8, 10)} ${d.slice(10)}`;
+}
+
+let toastTimer = null;
+function toast(text) {
+  const el = $("toast");
+  el.textContent = text;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 3200);
+}
+
+function haptic(type) {
+  try {
+    if (type === "light") tg.HapticFeedback.impactOccurred("light");
+    else tg.HapticFeedback.notificationOccurred(type); // success | warning | error
+  } catch (e) { /* eski Telegram'da yo'q */ }
+}
+
+/** "Ha / Yo'q" so'rash */
+function ask(text) {
+  return new Promise((resolve) => {
+    if (tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.2")) tg.showConfirm(text, resolve);
+    else resolve(window.confirm(text));
+  });
+}
+
+/** Serverga so'rov. Telegram imzosi (initData) har so'rovga qo'shiladi. */
+async function api(path, body) {
+  let res;
+  try {
+    res = await fetch("/api" + path, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { "Content-Type": "application/json", "X-Init-Data": tg ? tg.initData : "" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (e) {
+    throw new Error("Internet bilan aloqa yo‘q. Qayta urinib ko‘ring.");
+  }
+  let data = null;
+  try { data = await res.json(); } catch (e) { /* bo'sh javob */ }
+  if (!res.ok) throw new Error((data && data.message) || "Xatolik yuz berdi.");
+  return data;
+}
+const get = (path, params) => api(path + (params ? "?" + new URLSearchParams(params) : ""));
+
+/**
+ * Tugma bosilganda: ikki marta bosilmasin, xato bo'lsa ko'rsatilsin.
+ * "busy" butun sahifa uchun bitta: amal tugamaguncha boshqa tugma ham, ekranni
+ * yangilash ham ishlamaydi. Aks holda yangilangan (yangi) "Keyingisi" tugmasini
+ * ikkinchi marta bosib, bitta bemorni o'tkazib yuborish mumkin bo'lardi.
+ */
+let busy = false;
+function act(fn) {
+  return async (event) => {
+    if (busy) return;
+    busy = true;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await fn();
+    } catch (err) {
+      haptic("error");
+      toast(err.message);
+    } finally {
+      busy = false;
+      button.disabled = false;
+    }
+  };
+}
+
+const btn = (cls, text, onclick) => h("button", { type: "button", class: "btn " + cls, onclick }, text);
+const title = (text, lead) => h("div", {}, h("h1", {}, text), lead ? h("p", { class: "lead" }, lead) : null);
+const spacer = () => h("div", { class: "spacer" });
+const loading = () => h("div", { class: "loading" }, "Yuklanmoqda…");
+
+// =====================================================================
+// 2. KUN / TUN REJIMI
+// Birinchi ochilganda Telegram mavzusiga mos, keyin tanlov eslab qolinadi.
+// =====================================================================
+
+const THEME_KEY = "navbat-tun";
+
+function isNight() {
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+  } catch (e) { /* localStorage yopiq bo'lishi mumkin */ }
+  return Boolean(tg && tg.colorScheme === "dark");
+}
+
+function paintTheme() {
+  const night = isNight();
+  document.documentElement.classList.toggle("night", night);
+  document.documentElement.classList.toggle("day", !night);
+  const button = $("theme");
+  button.replaceChildren(icon(night ? "moon" : "sun", 22), night ? "Tun" : "Kun");
+  button.setAttribute("aria-label", night ? "Kunduzgi rejimga o‘tish" : "Tungi rejimga o‘tish");
+  paintTelegramColors();
+}
+
+/** Telegram'ning o'z yuqori paneli va fonini sahifa rangiga moslash. */
+function paintTelegramColors() {
+  if (!tg) return;
+  const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  const tones = { blue: css("--bl"), yellow: "#ffc814", green: "#0f733a", red: "#c0271d" };
+  const tone = (document.body.className.match(/tone-(\w+)/) || [])[1];
+  try { tg.setHeaderColor(css("--card")); } catch (e) {}
+  try { tg.setBackgroundColor(tones[tone] || css("--bg")); } catch (e) {}
+  try { tg.setBottomBarColor(tones[tone] || css("--bg")); } catch (e) {}
+}
+
+/**
+ * Kun/tun sekin almashadi: yangi rang tugmadan doira bo'lib butun ekranga yoyiladi.
+ * Brauzer View Transitions'ni bilmasa, ranglar shunchaki sekin o'zgaradi.
+ */
+function switchTheme(event) {
+  try { localStorage.setItem(THEME_KEY, isNight() ? "0" : "1"); } catch (e) {}
+  haptic("light");
+
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (calm) { paintTheme(); return; }
+
+  if (!document.startViewTransition) {
+    const root = document.documentElement;
+    root.classList.add("theme-fade");
+    paintTheme();
+    setTimeout(() => root.classList.remove("theme-fade"), 700);
+    return;
+  }
+
+  // Doira markazi — bosilgan tugma, radiusi — eng uzoq burchakkacha
+  const box = event.currentTarget.getBoundingClientRect();
+  const x = box.left + box.width / 2;
+  const y = box.top + box.height / 2;
+  const far = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+
+  document.startViewTransition(paintTheme).ready.then(() => {
+    document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${far}px at ${x}px ${y}px)`] },
+      { duration: 900, easing: "cubic-bezier(.45, 0, .25, 1)", pseudoElement: "::view-transition-new(root)" },
+    );
+  }).catch(() => {});
+}
+
+$("theme").addEventListener("click", switchTheme);
+
+// =====================================================================
+// 3. NAVIGATSIYA
+// Ekranlar to'plami (stack): go() yangi ekran ochadi, back() orqaga qaytadi.
+// Har ekran funksiyasi birinchi argument sifatida "s" oladi: s.alive = ekran hali ochiqmi.
+// =====================================================================
+
+const nav = { stack: [], current: null };
+const app = { me: null, departments: null, startRole: new URLSearchParams(location.search).get("r") };
+
+function go(screen, ...args) { nav.stack.push([screen, args]); render(); }
+function replace(screen, ...args) { nav.stack[nav.stack.length - 1] = [screen, args]; render(); }
+function reset(screen, ...args) { nav.stack = [[screen, args]]; render(); }
+function back() {
+  if (nav.stack.length > 1) { nav.stack.pop(); render(); }
+  else if (tg) tg.close();
+}
+
+async function render() {
+  if (nav.current) {
+    nav.current.alive = false;
+    clearInterval(nav.current.timer);
+  }
+  const s = { alive: true, timer: null };
+  nav.current = s;
+  const [screen, args] = nav.stack[nav.stack.length - 1];
+  paintNav();
+  window.scrollTo(0, 0);
+  try {
+    await screen(s, ...args);
+  } catch (err) {
+    view(s, {
+      body: [spacer(), title("Ochilmadi", err.message), spacer()],
+      foot: [btn("primary", "Qayta urinish", () => render())],
+    });
+  }
+}
+
+/** Har N millisekundda yangilab turish (ekran yopilganda o'zi to'xtaydi). */
+function every(s, ms, fn) {
+  clearInterval(s.timer);
+  s.timer = setInterval(() => { if (s.alive && !busy && !document.hidden) fn().catch(() => {}); }, ms);
+}
+
+/** Ekranni chizish. */
+function view(s, { sub = "mini ilova", tone = "", body = [], foot = [] }) {
+  if (!s.alive) return;
+  $("sub").textContent = sub;
+  document.body.className = tone ? "tone-" + tone : "";
+  $("main").replaceChildren(...body.flat().filter(Boolean));
+  $("foot").replaceChildren(...foot.flat().filter(Boolean));
+  paintTelegramColors();
+}
+
+function paintNav() {
+  const canBack = nav.stack.length > 1;
+  const button = $("nav");
+  button.replaceChildren(icon(canBack ? "back" : "close", 26));
+  button.setAttribute("aria-label", canBack ? "Orqaga" : "Yopish");
+  if (tg && tg.BackButton) canBack ? tg.BackButton.show() : tg.BackButton.hide();
+}
+$("nav").addEventListener("click", back);
+if (tg && tg.BackButton) tg.BackButton.onClick(back);
+
+async function loadMe() {
+  app.me = await get("/me");
+  return app.me;
+}
+async function departments() {
+  if (!app.departments) app.departments = await get("/departments");
+  return app.departments;
+}
+const roleSub = () => {
+  const role = app.me && app.me.user && app.me.user.role;
+  return role === "admin" ? "admin" : role === "registratura" ? "registratura" : "mini ilova";
+};
+
+// =====================================================================
+// 4. EKRANLAR
+// =====================================================================
+
+/** Kirish: kim ekaniga qarab kerakli ekranni ochadi. */
+async function screenHome(s) {
+  view(s, { body: [loading()] });
+  const me = await loadMe();
+  if (!me.user) return replace(screenRegister);
+
+  const role = me.user.role;
+  const wantsDoctor = app.startRole === "shifokor";
+  app.startRole = null; // faqat bir marta
+  if (wantsDoctor && !me.doctor && (role === "bemor" || role === "admin")) {
+    return replace(me.request ? screenPending : screenDoctorSignup);
+  }
+  if (role === "shifokor") return replace(me.doctor ? screenDoctor : screenNoProfile);
+  if (role === "registratura") return replace(screenReg);
+  if (role === "admin") return replace(screenAdmin);
+  if (me.request) return replace(screenPending);
+
+  const active = me.tickets.filter((t) => t.status === "waiting" || t.status === "called");
+  if (active.length === 1) {
+    nav.stack = [[screenPatient, []], [screenTicket, [active[0].id]]];
+    return render();
+  }
+  replace(screenPatient);
+}
+
+function screenNoTelegram(s) {
+  view(s, {
+    body: [spacer(), title("Botdan oching", "Bu sahifa Telegram ichida, stomatologiya navbat boti orqali ochiladi."), spacer()],
+  });
+}
+
+/** "Tanishib olaylik": ism va telefon (bir marta). */
+function screenRegister(s) {
+  const tu = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || {};
+  const name = h("input", {
+    class: "field", autocomplete: "name", "aria-label": "Ism va familiya",
+    value: [tu.first_name, tu.last_name].filter(Boolean).join(" "),
+  });
+  const phone = h("input", {
+    class: "field", type: "tel", inputmode: "tel", autocomplete: "tel",
+    placeholder: "+998 90 123 45 67", "aria-label": "Telefon raqami",
+  });
+  const canAskContact = tg && tg.isVersionAtLeast && tg.isVersionAtLeast("6.9");
+
+  view(s, {
+    body: [
+      title("Tanishib olaylik", "Buni faqat bir marta to‘ldirasiz."),
+      h("div", { class: "label" }, "Ism va familiya"), name,
+      h("div", { class: "label" }, "Telefon raqami"), phone,
+      canAskContact &&
+        btn("", "Raqamni Telegramdan olish", () =>
+          tg.requestContact((ok, result) => {
+            const contact = result && result.responseUnsafe && result.responseUnsafe.contact;
+            if (ok && contact && contact.phone_number) phone.value = formatPhone(contact.phone_number);
+            else toast("Raqamni o‘zingiz yozing.");
+          })),
+      spacer(),
+      h("div", { class: "note" }, "Faqat ism va telefon saqlanadi. Kasallik haqida so‘ramaymiz."),
+    ],
+    foot: [
+      btn("primary", "Davom etish", act(async () => {
+        await api("/register", { fullName: name.value, phone: phone.value });
+        haptic("success");
+        reset(screenHome);
+      })),
+    ],
+  });
+}
+
+// ---------------------------------------------------------------- BEMOR
+
+/** Bosh sahifadagi katta tugmalarning ikonkasi va rangi. Yangi bo'lim qo'shilsa, shu yerga yoziladi. */
+const SECTION_LOOK = {
+  Stomatologiya: { icon: "tish", tone: "blue" },
+  Pediatriya: { icon: "bola", tone: "green" },
+  Oftalmologiya: { icon: "koz", tone: "yellow" },
+};
+
+/** Yo'nalishlarni bo'limlarga ajratadi: [{ name: "Stomatologiya", deps: [...] }, ...] (bazadagi tartibda). */
+function groupBySection(deps) {
+  const groups = [];
+  for (const d of deps) {
+    let group = groups.find((g) => g.name === d.section);
+    if (!group) groups.push((group = { name: d.section, deps: [] }));
+    group.deps.push(d);
+  }
+  return groups;
+}
+
+/**
+ * Bosh sahifa: bo'limlarning katta tugmalari (Stomatologiya, Pediatriya, Oftalmologiya).
+ * Tugmani bossa ichida yo'nalishlar (Terapevt, Jarroh...) chiqadi: screenSpecialties.
+ * Qidiruv shu yerda qoladi: shifokor ismi yoki "tish olish" deb yozsa darhol topiladi.
+ */
+async function screenPatient(s) {
+  const [deps, doctors, me] = await Promise.all([departments(), get("/doctors"), loadMe()]);
+  const active = me.tickets.filter((t) => t.status === "waiting" || t.status === "called");
+
+  const sectionTiles = groupBySection(deps).map((group) => {
+    const look = SECTION_LOOK[group.name] || { icon: "tish", tone: "blue" };
+    const ids = group.deps.map((d) => d.id);
+    const working = doctors.filter((d) => ids.includes(d.departmentId) && d.accepting && !d.onBreak).length;
+    return h("button", { type: "button", class: `main-tile ${look.tone}`, onclick: () => go(screenSpecialties, group) },
+      h("span", { class: "main-tile-icon" }, icon(look.icon, 40)),
+      h("span", { class: "grow" },
+        h("b", {}, group.name),
+        h("small", {}, `${group.deps.length} ta yo‘nalish` + (working ? ` · ${working} shifokor qabulda` : ""))),
+      icon("chevron", 26));
+  });
+
+  const results = h("div", { class: "list" });
+  const search = h("input", { placeholder: "Shifokor yoki yo‘nalish", "aria-label": "Shifokor yoki yo‘nalish", type: "search" });
+  const showResults = () => {
+    const text = search.value.trim().toLowerCase();
+    if (!text) {
+      results.replaceChildren(...sectionTiles);
+      return;
+    }
+    // "tish olish" yozsa ham topilsin: bo'lim izohi bo'yicha ham qidiramiz
+    const hintOf = (doctor) => (deps.find((x) => x.id === doctor.departmentId) || {}).hint || "";
+    const found = doctors.filter((d) =>
+      [d.fullName, d.departmentName, hintOf(d)].some((s) => s.toLowerCase().includes(text)));
+    results.replaceChildren(...(found.length
+      ? found.map((d) => doctorCard(d, () => takeTicket(d), true))
+      : [h("div", { class: "note" }, "Hech narsa topilmadi.")]));
+  };
+  search.addEventListener("input", showResults);
+  showResults();
+
+  view(s, {
+    body: [
+      active.map((t) =>
+        h("button", { type: "button", class: "card", onclick: () => go(screenTicket, t.id) },
+          h("div", { class: "num" }, t.number),
+          h("div", { class: "grow" },
+            h("div", { class: "name" }, t.status === "called" ? "Hozir kiring!" : "Sizning navbatingiz"),
+            h("div", { class: "meta" }, `${t.room}-xona, ${t.doctorName}`)),
+          icon("chevron", 24, "var(--mu)"))),
+      title("Navbat olish", "Shifokorga navbat oling, zalda kutmaysiz."),
+      h("div", { class: "search" }, icon("search", 26, "var(--mu)"), search),
+      results,
+      spacer(),
+      h("button", { type: "button", class: "link-btn", onclick: () => go(screenDoctorSignup) }, "Men shifokorman"),
+    ],
+    foot: [btn("", "Hamma shifokorlar", () => go(screenDoctors, null))],
+  });
+}
+
+/** Bo'lim ichi (masalan "Stomatologiya"): yo'nalishlar. Bittasini bossa, o'sha yo'nalish shifokorlari chiqadi. */
+async function screenSpecialties(s, group) {
+  const first = group.deps[0];
+  view(s, {
+    body: [
+      title(group.name, `Qaysi shifokor kerak? Bilmasangiz, ${first.name}ni tanlang.`),
+      h("div", { class: "grid" },
+        group.deps.map((d) =>
+          h("button", { type: "button", class: "tile", onclick: () => go(screenDoctors, d) },
+            icon(d.icon, 36, "var(--ac)"),
+            h("span", {}, d.name, d.hint ? h("small", {}, d.hint) : null)))),
+    ],
+    foot: [btn("", "Hamma shifokorlar", () => go(screenDoctors, null))],
+  });
+}
+
+/** Shifokor kartasi (ro'yxatlarda). */
+function doctorCard(d, onclick, showDepartment) {
+  const off = !d.accepting || d.onBreak;
+  const where = showDepartment ? `${d.departmentName}, ${d.room}-xona` : `${d.room}-xona`;
+  const meta = !d.accepting ? "Bugun qabul yo‘q" : d.onBreak ? `${where} · tanaffusda` : where;
+  return h("button", { type: "button", class: "card" + (off ? " off" : ""), disabled: off, onclick },
+    h("div", { class: "grow" }, h("div", { class: "name" }, d.fullName), h("div", { class: "meta" }, meta)),
+    !off && h("div", { class: "count" }, h("b", {}, d.waiting), h("span", {}, "kutmoqda")));
+}
+
+/** Shifokor tanlash. */
+async function screenDoctors(s, department) {
+  const load = async () => {
+    const doctors = await get("/doctors", department ? { departmentId: department.id } : null);
+    view(s, {
+      body: [
+        title(department ? department.name : "Hamma shifokorlar", "Shifokorni bosing, navbat raqami beriladi."),
+        h("div", { class: "list" },
+          doctors.length
+            ? doctors.map((d) => doctorCard(d, () => takeTicket(d), !department))
+            : h("div", { class: "note" }, "Bu bo‘limda hozircha shifokor yo‘q.")),
+      ],
+    });
+  };
+  await load();
+  every(s, 10000, load);
+}
+
+async function takeTicket(doctor) {
+  if (!(await ask(`${doctor.fullName}, ${doctor.room}-xona.\nNavbat olasizmi?`))) return;
+  try {
+    const ticket = await api("/tickets", { doctorId: doctor.id });
+    haptic("success");
+    nav.stack = [[screenPatient, []], [screenTicket, [ticket.id]]];
+    render();
+  } catch (err) {
+    haptic("error");
+    toast(err.message);
+  }
+}
+
+/** Navbat raqami ekrani: ko'k (kutmoqda), sariq (tayyor turing), yashil (hozir kiring), qizil (kelmadi). */
+async function screenTicket(s, ticketId) {
+  const cancelButton = (t) => btn("", "Navbatni bekor qilish", act(async () => {
+    if (!(await ask(`${t.number}-raqamli navbatni bekor qilasizmi?`))) return;
+    await api(`/tickets/${t.id}/cancel`, {});
+    toast("Navbat bekor qilindi.");
+    reset(screenHome);
+  }));
+
+  const load = async () => {
+    const tickets = await get("/tickets");
+    const t = tickets.find((x) => x.id === ticketId);
+    if (!t) {
+      return view(s, {
+        body: [spacer(), title("Navbat yopilgan", "Qabul tugagan yoki navbat bekor qilingan."), spacer()],
+        foot: [btn("primary", "Yangi navbat olish", () => reset(screenPatient))],
+      });
+    }
+
+    const state = t.status === "called" ? "green" : t.status === "no_show" ? "red" : t.ahead <= 1 ? "yellow" : "blue";
+    if (s.state && s.state !== state) haptic(state === "red" ? "error" : "success");
+    s.state = state;
+    const number = h("div", { class: "big" }, t.number);
+    const room = h("div", { class: "room" }, `${t.room}-xona`);
+
+    if (state === "green") {
+      return view(s, {
+        tone: "green",
+        body: [
+          h("div", { class: "hero" }, h("h2", {}, "Hozir kiring!"), number, room,
+            h("div", { class: "who" }, `${t.doctorName} sizni kutmoqda.`)),
+          spacer(),
+          h("div", { class: "bottom-msg" }, "Kechiksangiz, registraturaga ayting. Navbatga qaytarib qo‘yishadi."),
+        ],
+      });
+    }
+    if (state === "red") {
+      return view(s, {
+        tone: "red",
+        body: [
+          h("div", { class: "hero" }, h("h2", {}, "Navbatingiz o‘tib ketdi"), number, room,
+            h("div", { class: "msg" }, "Sizni chaqirishganda kelmadingiz.")),
+          spacer(),
+          h("div", { class: "bottom-msg" }, "Registraturaga ayting, navbatga qaytarib qo‘yishadi."),
+        ],
+        foot: [btn("", "Yangi navbat olish", () => reset(screenPatient))],
+      });
+    }
+    if (state === "yellow") {
+      return view(s, {
+        tone: "yellow",
+        body: [
+          h("div", { class: "hero" }, h("h2", {}, "Tayyor turing!"), number, room,
+            h("div", { class: "msg" }, t.ahead === 1 ? "Oldingizda 1 kishi qoldi." : "Siz keyingisiz.",
+              h("br"), "Eshik oldida kuting.")),
+          t.doctorOnBreak && h("div", { class: "bottom-msg" }, "Shifokor hozir tanaffusda. Navbatingiz saqlanadi."),
+          spacer(),
+        ],
+        foot: [cancelButton(t)],
+      });
+    }
+
+    // ko'k: kutmoqda
+    const shown = Math.min(t.ahead, 7);
+    const people = h("div", { class: "people" },
+      Array.from({ length: shown }, () => icon("person", 34, "#fff")),
+      t.ahead > shown && h("b", {}, `+${t.ahead - shown}`),
+      h("span", { class: "siz" }, "Siz"));
+    view(s, {
+      tone: "blue",
+      body: [
+        h("div", { class: "hero" }, h("h2", {}, "Sizning raqamingiz"), number, room,
+          h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`)),
+        spacer(),
+        h("div", { class: "box" },
+          h("div", { class: "title" }, `Oldingizda ${t.ahead} kishi`),
+          people,
+          h("div", {}, t.doctorOnBreak
+            ? "Shifokor hozir tanaffusda. Navbatingiz saqlanadi."
+            : "Ilovani yopsangiz ham bo‘ladi: 3 kishi qolganda bot xabar yuboradi.")),
+      ],
+      foot: [cancelButton(t)],
+    });
+  };
+  await load();
+  every(s, 5000, load);
+}
+
+// ---------------------------------------------------------------- SHIFOKOR ARIZASI
+
+/** Shifokor o'zi ro'yxatdan o'tadi: ism, bo'lim, xona. */
+async function screenDoctorSignup(s, previous) {
+  const [me, deps] = await Promise.all([loadMe(), departments()]);
+  if (!me.user) return replace(screenRegister);
+  if (me.doctor) return reset(screenDoctor);
+  if (me.user.role === "shifokor" || me.user.role === "registratura") {
+    return view(s, {
+      body: [spacer(), title("Siz allaqachon xodimsiz", "Rolni o‘zgartirish uchun adminga ayting."), spacer()],
+    });
+  }
+
+  let departmentId = previous ? previous.departmentId : null;
+  const name = h("input", { class: "field", value: me.user.fullName, "aria-label": "Ism va familiya" });
+  const room = h("input", {
+    class: "field", inputmode: "numeric", placeholder: "Masalan: 12", "aria-label": "Xona raqami",
+    value: previous ? previous.room : "",
+  });
+  // Yo'nalishlar bo'lim nomi ostida guruhlab ko'rsatiladi: Stomatologiya, Pediatriya...
+  const chips = h("div", { class: "list" });
+  const paintChips = () => chips.replaceChildren(...groupBySection(deps).map((group) =>
+    h("div", {},
+      h("div", { class: "note" }, group.name),
+      h("div", { class: "chips" }, group.deps.map((d) =>
+        h("button", {
+          type: "button", class: "chip" + (d.id === departmentId ? " on" : ""), "aria-pressed": String(d.id === departmentId),
+          onclick: () => { departmentId = d.id; paintChips(); },
+        }, d.name))))));
+  paintChips();
+
+  view(s, {
+    body: [
+      title("Shifokorlar uchun", "Bo‘lim va xonangizni tanlang. Admin tasdiqlagach, navbatingizni shu yerda boshqarasiz."),
+      h("div", { class: "label" }, "Ism va familiya"), name,
+      h("div", { class: "label" }, "Bo‘lim (yo‘nalish)"), chips,
+      h("div", { class: "label" }, "Xona raqami"), room,
+    ],
+    foot: [
+      btn("primary", "Arizani yuborish", act(async () => {
+        if (!departmentId) throw new Error("Bo‘limni tanlang.");
+        if (name.value.trim() !== me.user.fullName) {
+          await api("/register", { fullName: name.value, phone: me.user.phone });
+        }
+        const r = await api("/doctor/request", { departmentId, room: room.value });
+        haptic("success");
+        if (r.approved) {
+          toast("Tayyor! Endi navbatingizni boshqarasiz.");
+          reset(screenDoctor);
+        } else {
+          reset(screenPending);
+        }
+      })),
+    ],
+  });
+}
+
+/** Ariza adminda: tasdiqlanishini kutish. */
+async function screenPending(s) {
+  const me = await loadMe();
+  if (me.doctor || !me.request) return reset(screenHome);
+  const r = me.request;
+  view(s, {
+    body: [
+      title("Arizangiz yuborildi", "Admin tasdiqlagach, shu yerda navbatingiz ochiladi. Bot ham xabar beradi."),
+      h("div", { class: "card" }, icon("person", 30, "var(--ac)"),
+        h("div", { class: "grow" },
+          h("div", { class: "name" }, r.fullName),
+          h("div", { class: "meta" }, `${r.departmentName}, ${r.room}-xona`))),
+      spacer(),
+    ],
+    foot: [
+      btn("", "Arizani o‘zgartirish", () => go(screenDoctorSignup, r)),
+      btn("", "Bemor sifatida navbat olish", () => go(screenPatient)),
+    ],
+  });
+  every(s, 10000, async () => {
+    const fresh = await loadMe();
+    if (fresh.doctor || !fresh.request) reset(screenHome);
+  });
+}
+
+function screenNoProfile(s) {
+  view(s, {
+    sub: "shifokor",
+    body: [spacer(), title("Profil biriktirilmagan", "Sizga shifokor profili ulanmagan. Adminga murojaat qiling."), spacer()],
+  });
+}
+
+// ---------------------------------------------------------------- SHIFOKOR
+
+/** Shifokor: o'z navbati, "Keyingisi", "Kelmadi", "Tanaffus". */
+async function screenDoctor(s) {
+  const load = async () => {
+    const q = await get("/queue");
+    const d = q.doctor;
+    const sub = `shifokor, ${d.room}-xona`;
+
+    if (d.onBreak) {
+      return view(s, {
+        sub,
+        body: [
+          spacer(),
+          title("Qabul to‘xtatildi",
+            `Kutayotgan ${q.waiting.length} kishiga xabar yuborildi: “Shifokor tanaffusda, navbatingiz saqlanadi”. ` +
+            "Yangi navbat olish vaqtincha yopiq."),
+          spacer(),
+        ],
+        foot: [btn("green big", "Qabulni davom ettirish", act(async () => {
+          await api("/doctor/break", { onBreak: false });
+          haptic("success");
+          await load();
+        }))],
+      });
+    }
+
+    const c = q.current;
+    const nowCard = h("div", { class: "now" },
+      c
+        ? [h("div", { class: "k" }, "Hozir ichkarida"), h("div", { class: "n" }, c.number),
+           h("div", { class: "p" }, c.patientName), h("div", { class: "ph" }, c.patientPhone ? formatPhone(c.patientPhone) : "telefoni yo‘q")]
+        : [h("div", { class: "k" }, "Hozir xonada hech kim yo‘q"),
+           h("div", { class: "p", style: "margin-top:8px" }, q.waiting.length ? "«Keyingisi» ni bosing" : "Navbat bo‘sh")]);
+
+    const returnButton = (t, cls) => h("button", {
+      type: "button", class: "btn small " + cls,
+      onclick: act(async () => {
+        await api(`/tickets/${t.id}/return`, {});
+        if (s.skipped && s.skipped.id === t.id) s.skipped = null;
+        toast(`${t.number} navbatga qaytarildi.`);
+        await load();
+      }),
+    }, "Qaytarish");
+
+    const lastSkipped = s.skipped && q.noShow.find((t) => t.id === s.skipped.id);
+    const otherNoShow = q.noShow.filter((t) => !lastSkipped || t.id !== lastSkipped.id);
+
+    view(s, {
+      sub,
+      body: [
+        nowCard,
+        lastSkipped && h("div", { class: "skipbar" },
+          h("div", { class: "grow" }, h("b", {}, lastSkipped.number), " kelmadi deb belgilandi"),
+          returnButton(lastSkipped, "yellow")),
+        !d.accepting && h("div", { class: "note error" }, "«Bugun qabul yo‘q» yoqilgan: bemorlar yangi navbat ololmaydi."),
+        h("div", { class: "section" }, `Kutmoqda: ${q.waiting.length} kishi`),
+        h("div", { class: "list" }, q.waiting.map((t) => patientRow(t))),
+        otherNoShow.length > 0 && h("div", { class: "section" }, "Kelmadi"),
+        otherNoShow.length > 0 && h("div", { class: "list" }, otherNoShow.map((t) => patientRow(t, returnButton(t, "primary")))),
+        h("button", {
+          type: "button", class: "link-btn",
+          onclick: act(async () => {
+            await api("/doctor/accepting", { doctorId: d.id, accepting: !d.accepting });
+            await load();
+          }),
+        }, d.accepting ? "Bugun qabul yo‘q deb belgilash" : "Qabulni ochish"),
+      ],
+      foot: [
+        btn("green big", "Keyingisi", act(async () => {
+          const r = await api("/doctor/next", {});
+          haptic(r.current ? "success" : "warning");
+          if (!r.current) toast("Navbat bo‘sh.");
+          s.skipped = null;
+          await load();
+        })),
+        h("div", { class: "btn-row" },
+          btn("red", "Kelmadi", act(async () => {
+            const r = await api("/doctor/noshow", {});
+            s.skipped = r.skipped;
+            haptic("warning");
+            await load();
+          })),
+          btn("", "Tanaffus", act(async () => {
+            if (!(await ask("Tanaffusga chiqasizmi? Kutayotganlarga xabar boradi."))) return;
+            await api("/doctor/break", { onBreak: true });
+            await load();
+          }))),
+      ],
+    });
+  };
+  await load();
+  every(s, 4000, load);
+}
+
+/** Navbatdagi bemor qatori: raqam + ism (+ tugma). */
+function patientRow(t, button) {
+  return h("div", { class: "card" },
+    h("div", { class: "num" }, t.number),
+    h("div", { class: "grow" },
+      h("div", { class: "name" }, t.patientName),
+      !t.userId && h("div", { class: "meta" }, t.patientPhone ? "registraturadan yozilgan" : "telefoni yo‘q, ismi bilan chaqiring")),
+    button);
+}
+
+// ---------------------------------------------------------------- REGISTRATURA
+
+/** Admin uchun yuqoridagi bo'limlar. */
+function adminTabs(active) {
+  if (!app.me || app.me.user.role !== "admin") return null;
+  const tab = (key, text, screen) => h("button", {
+    type: "button", class: active === key ? "on" : "", "aria-pressed": String(active === key),
+    onclick: () => active !== key && reset(screen),
+  }, text);
+  return h("div", { class: "tabs" },
+    tab("doctors", "Shifokorlar", screenAdmin),
+    tab("queues", "Navbatlar", screenReg),
+    app.me.doctor && tab("mine", "Qabulim", screenDoctor));
+}
+
+/** Registratura: bugungi hamma navbatlar. */
+async function screenReg(s) {
+  if (!app.me) await loadMe();
+  const list = h("div", { class: "list" });
+  const search = h("input", { type: "search", placeholder: "Shifokor yoki bo‘lim", "aria-label": "Shifokor yoki bo‘lim" });
+  let doctors = [];
+  const paint = () => {
+    const text = search.value.trim().toLowerCase();
+    const shown = doctors.filter((d) => !text || d.fullName.toLowerCase().includes(text) || d.departmentName.toLowerCase().includes(text));
+    list.replaceChildren(...(shown.length ? shown.map((d) =>
+      h("button", { type: "button", class: "card", onclick: () => go(screenRegDoctor, d.id) },
+        h("div", { class: "grow" },
+          h("div", { class: "name" }, d.fullName),
+          h("div", { class: "meta" },
+            `${d.departmentName}, ` + (d.current ? `ichkarida ${d.current}` : `${d.room}-xona`) +
+            (d.onBreak ? " · tanaffus" : "") + (!d.accepting ? " · qabul yo‘q" : ""))),
+        h("div", { class: "count" }, h("b", {}, d.waiting), h("span", {}, "kutmoqda"))))
+      : [h("div", { class: "note" }, doctors.length ? "Hech narsa topilmadi." : "Hali shifokor qo‘shilmagan.")]));
+  };
+  const load = async () => { doctors = await get("/doctors"); paint(); };
+  search.addEventListener("input", paint);
+  await load();
+
+  view(s, {
+    sub: roleSub(),
+    body: [adminTabs("queues"), title("Bugungi navbatlar"), h("div", { class: "search" }, icon("search", 26, "var(--mu)"), search), list],
+    foot: [btn("primary", "Navbat yozish", () => go(screenWrite))],
+  });
+  every(s, 8000, load);
+}
+
+/** Registratura: bitta shifokor navbati (bekor qilish, qaytarish). */
+async function screenRegDoctor(s, doctorId) {
+  const load = async () => {
+    const q = await get("/queue", { doctorId });
+    const d = q.doctor;
+    const small = (cls, text, fn) => h("button", { type: "button", class: "btn small " + cls, onclick: act(fn) }, text);
+    const cancel = (t) => small("", "Bekor", async () => {
+      if (!(await ask(`${t.number} — ${t.patientName}. Navbatni bekor qilasizmi?`))) return;
+      await api(`/tickets/${t.id}/cancel`, {});
+      await load();
+    });
+    const giveBack = (t) => small("primary", "Qaytarish", async () => {
+      await api(`/tickets/${t.id}/return`, {});
+      toast(`${t.number} navbatga qaytarildi.`);
+      await load();
+    });
+
+    view(s, {
+      sub: roleSub(),
+      body: [
+        title(d.fullName,
+          `${d.departmentName}, ${d.room}-xona. ` + (q.current ? `Hozir ichkarida ${q.current.number}.` : "Hozir xonada hech kim yo‘q.") +
+          (d.onBreak ? " Tanaffusda." : "")),
+        q.current && patientRow(q.current, h("span", { class: "meta" }, "ichkarida")),
+        h("div", { class: "section" }, `Kutmoqda: ${q.waiting.length}`),
+        h("div", { class: "list" },
+          q.waiting.length ? q.waiting.map((t) => patientRow(t, cancel(t))) : h("div", { class: "note" }, "Hech kim kutmayapti.")),
+        q.noShow.length > 0 && h("div", { class: "section" }, "Kelmadi"),
+        q.noShow.length > 0 && h("div", { class: "list" }, q.noShow.map((t) => patientRow(t, giveBack(t)))),
+      ],
+      foot: [btn("primary", "Navbat yozish", () => { draft.doctor = d; go(screenWrite); })],
+    });
+  };
+  await load();
+  every(s, 6000, load);
+}
+
+/** Navbat yozish formasi (ekranlar orasida saqlanadi). */
+const draft = { doctor: null, name: "", phone: "" };
+
+function screenWrite(s) {
+  const d = draft.doctor;
+  const name = h("input", { class: "field", value: draft.name, "aria-label": "Ism va familiya", oninput: (e) => { draft.name = e.target.value; } });
+  const phone = h("input", {
+    class: "field", type: "tel", inputmode: "tel", value: draft.phone, "aria-label": "Telefon",
+    oninput: (e) => { draft.phone = e.target.value; },
+  });
+  view(s, {
+    sub: roleSub(),
+    body: [
+      title("Navbat yozish", "Telefoni yo‘q bemorlar uchun"),
+      h("button", { type: "button", class: "card", onclick: () => go(screenPickDoctor) },
+        h("div", { class: "grow" },
+          h("div", { class: "name" }, d ? `${d.departmentName}, ${d.fullName}` : "Shifokorni tanlang"),
+          d && h("div", { class: "meta" }, `${d.room}-xona, ${d.waiting} kishi kutmoqda`)),
+        icon("chevron", 24, "var(--mu)")),
+      h("div", { class: "label" }, "Ism va familiya"), name,
+      h("div", { class: "label" }, "Telefon (bo‘lmasa, bo‘sh qoldiring)"), phone,
+    ],
+    foot: [
+      btn("primary", "Raqam berish", act(async () => {
+        if (!draft.doctor) throw new Error("Shifokorni tanlang.");
+        const t = await api("/walkin", { doctorId: draft.doctor.id, fullName: draft.name, phone: draft.phone });
+        draft.name = "";
+        draft.phone = "";
+        haptic("success");
+        replace(screenWritten, t);
+      })),
+      btn("", "Hamma navbatlar", () => reset(screenReg)),
+    ],
+  });
+}
+
+async function screenPickDoctor(s) {
+  const doctors = await get("/doctors");
+  view(s, {
+    sub: roleSub(),
+    body: [
+      title("Shifokorni tanlang"),
+      h("div", { class: "list" }, doctors.map((d) => doctorCard(d, () => { draft.doctor = d; back(); }, true))),
+    ],
+  });
+}
+
+/** Raqam berildi: qog'ozga yozib berish uchun katta ko'rinishda. */
+function screenWritten(s, t) {
+  view(s, {
+    sub: roleSub(),
+    tone: "blue",
+    body: [
+      h("div", { class: "hero" },
+        h("h2", { style: "font-family:var(--font);font-size:32px" }, t.patientName),
+        h("div", { class: "big" }, t.number),
+        h("div", { class: "room" }, `${t.room}-xona`),
+        h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`, h("br"), `Oldida ${t.ahead} kishi bor`)),
+      spacer(),
+      h("div", { class: "bottom-msg" }, h("b", {}, "Raqam va xonani qog‘ozga yozib bering.")),
+    ],
+    foot: [btn("", "Yana navbat yozish", () => replace(screenWrite))],
+  });
+}
+
+// ---------------------------------------------------------------- ADMIN
+
+const ROLE_INFO = {
+  shifokor: ["Shifokor", "o‘z navbatini boshqaradi"],
+  registratura: ["Registratura", "navbat yozadi, hammasini ko‘radi"],
+  admin: ["Admin", "shifokor va rollarni boshqaradi"],
+  bemor: ["Bemor", "xodim huquqi yo‘q"],
+};
+
+/** Admin: arizalar va shifokorlar. */
+async function screenAdmin(s) {
+  const load = async () => {
+    const [me, requests, doctors] = await Promise.all([loadMe(), get("/admin/requests"), get("/doctors")]);
+    const decide = (r, action) => act(async () => {
+      if (action === "reject" && !(await ask(`${r.fullName} arizasini rad etasizmi?`))) return;
+      await api(`/admin/requests/${r.id}/${action}`, {});
+      haptic("success");
+      toast(action === "approve" ? "Tasdiqlandi." : "Rad etildi.");
+      await load();
+    });
+
+    view(s, {
+      sub: "admin",
+      body: [
+        adminTabs("doctors"),
+        title("Shifokorlar", `${doctors.length} ta`),
+        requests.length > 0 && h("div", { class: "section" }, `Yangi arizalar: ${requests.length}`),
+        requests.map((r) =>
+          h("div", { class: "card", style: "flex-direction:column;align-items:stretch" },
+            h("div", {}, h("div", { class: "name" }, r.fullName),
+              h("div", { class: "meta" }, `${r.departmentName}, ${r.room}-xona · ${formatPhone(r.phone) || "telefon yo‘q"}`)),
+            h("div", { class: "btn-row" },
+              h("button", { type: "button", class: "btn small green", onclick: decide(r, "approve") }, "Tasdiqlash"),
+              h("button", { type: "button", class: "btn small red", onclick: decide(r, "reject") }, "Rad etish")))),
+        btn("primary", "Shifokor qo‘shish", () => go(screenAddDoctor)),
+        !me.doctor && h("button", { type: "button", class: "link-btn", onclick: () => go(screenDoctorSignup) },
+          "Men ham qabul qilaman"),
+        h("div", { class: "list" }, doctors.map((d) =>
+          h("button", { type: "button", class: "card", onclick: () => go(screenAdminDoctor, d.id) },
+            h("div", { class: "grow" },
+              h("div", { class: "name" }, d.fullName),
+              h("div", { class: "meta" }, `${d.departmentName}, ${d.room}-xona` + (d.userId ? "" : " · xodim ulanmagan"))),
+            icon("chevron", 24, "var(--mu)")))),
+      ],
+      foot: [btn("", "Xodimlar va rollar", () => go(screenStaff))],
+    });
+  };
+  await load();
+  every(s, 15000, load);
+}
+
+async function screenAdminDoctor(s, doctorId) {
+  const load = async () => {
+    const d = (await get("/doctors")).find((x) => x.id === doctorId);
+    if (!d) return back();
+    view(s, {
+      sub: "admin",
+      body: [
+        title(d.fullName, `${d.departmentName}, ${d.room}-xona`),
+        h("div", { class: "card" }, h("div", { class: "grow" },
+          h("div", { class: "name" }, `Kutmoqda: ${d.waiting}`),
+          h("div", { class: "meta" }, d.current ? `Hozir ichkarida ${d.current}` : "Hozir xonada hech kim yo‘q"))),
+        !d.userId && h("div", { class: "note" }, "Bu profilga xodim ulanmagan. «Xodimlar va rollar» bo‘limida unga shifokor rolini bering."),
+        btn("", "Navbatini ko‘rish", () => go(screenRegDoctor, d.id)),
+        btn("", d.accepting ? "Bugun qabul yo‘q deb belgilash" : "Qabulni ochish", act(async () => {
+          await api("/doctor/accepting", { doctorId: d.id, accepting: !d.accepting });
+          await load();
+        })),
+        spacer(),
+      ],
+      foot: [btn("red", "Ro‘yxatdan olib tashlash", act(async () => {
+        if (!(await ask(`${d.fullName} ro‘yxatdan olib tashlansinmi?`))) return;
+        await api(`/admin/doctors/${d.id}/remove`, {});
+        toast("Olib tashlandi.");
+        back();
+      }))],
+    });
+  };
+  await load();
+}
+
+async function screenAddDoctor(s) {
+  const deps = await departments();
+  let departmentId = null;
+  const name = h("input", { class: "field", "aria-label": "Ism va familiya" });
+  const room = h("input", { class: "field", inputmode: "numeric", placeholder: "Masalan: 8", "aria-label": "Xona" });
+  const chips = h("div", { class: "chips" });
+  const paintChips = () => chips.replaceChildren(...deps.map((d) =>
+    h("button", {
+      type: "button", class: "chip" + (d.id === departmentId ? " on" : ""),
+      onclick: () => { departmentId = d.id; paintChips(); },
+    }, d.name)));
+  paintChips();
+
+  view(s, {
+    sub: "admin",
+    body: [
+      title("Yangi shifokor"),
+      h("div", { class: "label" }, "Ism va familiya"), name,
+      h("div", { class: "label" }, "Bo‘lim"), chips,
+      h("div", { class: "label" }, "Xona"), room,
+      h("div", { class: "note" }, "Shifokor o‘zi ham botda «Men shifokorman» orqali ariza bera oladi."),
+    ],
+    foot: [btn("green", "Saqlash", act(async () => {
+      if (!departmentId) throw new Error("Bo‘limni tanlang.");
+      await api("/admin/doctors", { fullName: name.value, departmentId, room: room.value });
+      haptic("success");
+      toast("Shifokor qo‘shildi.");
+      back();
+    }))],
+  });
+}
+
+async function screenStaff(s) {
+  const staff = await get("/admin/staff");
+  view(s, {
+    sub: "admin",
+    body: [
+      title("Xodimlar", `${staff.length} kishi`),
+      h("div", { class: "list" }, staff.map((u) =>
+        h("div", { class: "card" }, icon("person", 30, "var(--ac)"),
+          h("div", { class: "grow" },
+            h("div", { class: "name" }, u.fullName),
+            h("div", { class: "meta" }, `${ROLE_INFO[u.role][0]} · ${formatPhone(u.phone)}`))))),
+    ],
+    foot: [btn("primary", "Rol berish", () => go(screenRole))],
+  });
+}
+
+/** Rol berish: telefon bo'yicha topish, rol tanlash. */
+async function screenRole(s) {
+  const doctors = await get("/doctors");
+  const phone = h("input", { class: "field", type: "tel", inputmode: "tel", placeholder: "+998 90 123 45 67", "aria-label": "Xodimning telefoni" });
+  const result = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const state = { user: null, role: null, doctorId: null };
+
+  const paint = () => {
+    if (!state.user) return result.replaceChildren();
+    const u = state.user;
+    const choices = doctors.filter((d) => !d.userId || d.userId === u.id);
+    result.replaceChildren(
+      h("div", { class: "card" }, icon("person", 30, "var(--ac)"),
+        h("div", { class: "grow" }, h("div", { class: "name" }, u.fullName),
+          h("div", { class: "meta" }, `Hozirgi roli: ${u.role}`))),
+      Object.entries(ROLE_INFO).map(([key, [label, hint]]) =>
+        h("button", {
+          type: "button", class: "card radio" + (state.role === key ? " on" : ""), role: "radio",
+          "aria-checked": String(state.role === key), onclick: () => { state.role = key; paint(); },
+        }, h("span", { class: "dot" }), h("div", { class: "grow" }, h("div", { class: "name" }, label), h("div", { class: "meta" }, hint)))),
+      state.role === "shifokor" && h("div", { class: "label" }, "Qaysi shifokor profili?"),
+      state.role === "shifokor" && h("div", { class: "chips" }, choices.length
+        ? choices.map((d) => h("button", {
+            type: "button", class: "chip" + (state.doctorId === d.id ? " on" : ""),
+            onclick: () => { state.doctorId = d.id; paint(); },
+          }, `${d.fullName}, ${d.room}-xona`))
+        : h("div", { class: "note" }, "Bo‘sh profil yo‘q. Avval «Shifokor qo‘shish» orqali qo‘shing.")),
+    );
+  };
+
+  view(s, {
+    sub: "admin",
+    body: [
+      title("Rol berish", "Xodim avval botda ro‘yxatdan o‘tgan bo‘lishi kerak."),
+      h("div", { class: "label" }, "Xodimning telefoni"), phone,
+      btn("", "Topish", act(async () => {
+        state.user = await api("/admin/find-user", { phone: phone.value });
+        state.role = state.user.role;
+        state.doctorId = null;
+        paint();
+      })),
+      result,
+    ],
+    foot: [btn("green", "Rolni saqlash", act(async () => {
+      if (!state.user) throw new Error("Avval xodimni toping.");
+      await api("/admin/role", { userId: state.user.id, role: state.role, doctorId: state.doctorId });
+      haptic("success");
+      toast("Rol saqlandi.");
+      back();
+    }))],
+  });
+}
+
+// =====================================================================
+// ISHGA TUSHIRISH
+// =====================================================================
+
+paintTheme();
+if (tg) {
+  tg.ready();
+  tg.expand();
+  tg.onEvent("themeChanged", paintTheme);
+}
+if (tg && tg.initData) reset(screenHome);
+else reset(screenNoTelegram);
