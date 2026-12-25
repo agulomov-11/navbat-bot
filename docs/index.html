@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Navbat</title>
+  <!--
+    BotFather'dagi "Main App" manzili shu sahifa (GitHub Pages: o'zgarmaydi, Telegram qabul qiladi).
+    U hech narsa ko'rsatmaydi: bemorni darhol serverdagi mini app'ga o'tkazadi.
+    Telegram ma'lumotlari (#tgWebAppData=... va ?startapp) manzil bilan birga o'tadi,
+    shuning uchun server foydalanuvchini avvalgidek taniydi.
+    Server manzili o'zgarsa, faqat pastdagi APP qatorini o'zgartiring.
+  -->
+  <style>
+    body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      font: 17px/1.4 Arial, sans-serif; background: #eaf0fb; color: #0d1830; text-align: center; }
+    a { display: inline-block; margin-top: 14px; padding: 14px 22px; border-radius: 16px;
+      background: #0b47c2; color: #fff; font-weight: 700; text-decoration: none; }
+    @media (prefers-color-scheme: dark) { body { background: #0b1222; color: #f1f5ff; } }
+  </style>
+  <script>
+    var APP = "https://navbat.95-217-239-52.sslip.io/";
+    location.replace(APP + location.search + location.hash);
+  </script>
+</head>
+<body>
+  <div>
+    Ochilmoqda...<br>
+    <a id="go" href="https://navbat.95-217-239-52.sslip.io/">Ochilmasa, shu yerni bosing</a>
+  </div>
+  <script>
+    // Tugma ham Telegram ma'lumotlarini olib o'tsin
+    document.getElementById("go").href = APP + location.search + location.hash;
+  </script>
+</body>
+</html>
