@@ -457,6 +457,7 @@ async function screenPatient(s) {
 
   view(s, {
     body: [
+      adminTabs("patient"),
       active.map((t) =>
         h("button", { type: "button", class: "card", onclick: () => go(screenTicket, t.id) },
           h("div", { class: "num" }, t.number),
@@ -822,9 +823,11 @@ function adminTabs(active) {
     type: "button", class: active === key ? "on" : "", "aria-pressed": String(active === key),
     onclick: () => active !== key && reset(screen),
   }, text);
+  // "Bemor": admin bemorlar ko'radigan bosh sahifani (bo'limlar, navbat olish) ham ko'ra oladi
   return h("div", { class: "tabs" },
     tab("doctors", "Shifokorlar", screenAdmin),
     tab("queues", "Navbatlar", screenReg),
+    tab("patient", "Bemor", screenPatient),
     app.me.doctor && tab("mine", "Qabulim", screenDoctor));
 }
 
