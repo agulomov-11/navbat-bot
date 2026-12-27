@@ -6,6 +6,7 @@
 import type { Db, Sql } from "../db/db.js";
 import { AppError } from "./errors.js";
 import type {
+  BookingOptions,
   Department,
   Doctor,
   DoctorQueue,
@@ -14,6 +15,7 @@ import type {
   NoticeKind,
   PendingRating,
   Role,
+  Service,
   Ticket,
   TicketView,
   User,
@@ -21,15 +23,30 @@ import type {
 import { ROLES } from "./types.js";
 import { parsePhoto } from "./photo.js";
 import {
+  ARRIVE_EARLY,
+  BOOK_DAYS,
+  addDays,
+  dayLabel,
+  dayShort,
   dayState,
-  estimateStarts,
   formatDays,
   formatTime,
+  freeSlots,
+  isWorkDay,
   parseTime,
+  planDay,
   tashkentClock,
+  type PlanItem,
   type WorkSchedule,
 } from "./schedule.js";
 import { cleanName, normalizePhone, tashkentDay } from "./util.js";
+
+/** Yozilishda tanlanadigan narsalar. Berilmasa: birinchi xizmat, bugun, eng yaqin bo'sh vaqt. */
+export interface BookingChoice {
+  serviceId?: number;
+  day?: string;
+  time?: string;
+}
 
 export interface QueueOptions {
   /** .env dagi ADMIN_ID: shu odam doim admin bo'ladi. */
@@ -39,8 +56,12 @@ export interface QueueOptions {
 }
 
 const STAFF: Role[] = ["registratura", "admin"];
-/** Navbatiga taxminan shuncha daqiqa qolganda bot "yetib keling" deydi. */
-const COME_BEFORE_MINUTES = 30;
+/** Qabulgacha shuncha daqiqa qolganda eslatma boradi (30 daqiqa oldin kelishi uchun: 1 soat yo'lga). */
+const REMIND_BEFORE = ARRIVE_EARLY + 60;
+/** Bitta bemor bir vaqtda nechta faol yozilishga ega bo'la oladi (hamma shifokorlarga). */
+const MAX_ACTIVE = 3;
+/** Xizmat ro'yxati bo'lmasa, qabul shuncha daqiqa deb olinadi. */
+const FALLBACK_MINUTES = 20;
 /** Shifokor tugmalarini kim bosa oladi: shifokor, yoki o'zi ham shifokor bo'lgan admin. */
 const DOCTOR_ROLES: Role[] = ["shifokor", "admin"];
 
@@ -55,37 +76,89 @@ function toTicket(r: any): Ticket {
     patientName: r.patient_name,
     patientPhone: r.patient_phone ?? null,
     status: r.status,
+    day: r.day_text,
+    startAt: formatTime(r.start_min),
+    minutes: r.minutes,
+    etaAt: null, // bugungi reja bo'yicha keyin to'ldiriladi
   };
 }
 
-/**
- * Shifokorning bugungi vaqt hisobi: ish holati, o'rtacha qabul vaqti va
- * navbatdagilar (hamda hozir navbat olsa yangi bemor) taxminan soat nechada kirishi.
- */
-function timing(r: any, now: Date) {
-  const schedule: WorkSchedule = {
+function scheduleOf(r: any): WorkSchedule {
+  return {
     workStart: r.work_start,
     workEnd: r.work_end,
     lunchStart: r.lunch_start,
     lunchEnd: r.lunch_end,
     workDays: r.work_days,
-    visitMinutes: r.visit_minutes,
   };
-  const clock = tashkentClock(now);
-  const state = dayState(schedule, clock);
-  const avg: number = r.learned_minutes ?? r.visit_minutes;
-  const inRoomFor = r.current_called_at ? Math.max(0, (now.getTime() - new Date(r.current_called_at).getTime()) / 60_000) : null;
-  /** n-o'rindagi (0 = navbatda birinchi) bemor taxminan qachon kiradi (kun boshidan daqiqa). */
-  const startAt = (position: number) => estimateStarts(schedule, clock.minutes, inRoomFor, avg, position + 1)[position];
-  const newcomerAt = startAt(r.waiting ?? 0);
-  const closed = state === "dayoff" || state === "after";
-  // Kun to'ldi: yangi bemorning qabuli ish tugashigacha ulgurmaydi
-  const full = closed || newcomerAt + avg > schedule.workEnd;
-  return { schedule, clock, state, avg, startAt, closed, full, newcomerAt };
 }
 
-function toDoctor(r: any, now: Date): Doctor {
-  const t = timing(r, now);
+/** Bir kunlik yozilishlar (bazadan): reja va bo'sh vaqtlar shundan hisoblanadi. */
+interface DayRow {
+  id: number;
+  number: number;
+  status: string;
+  start_min: number;
+  minutes: number;
+  prev_start_min: number | null;
+  no_pull: boolean;
+  called_at: Date | string | null;
+}
+
+const byStart = (a: DayRow, b: DayRow) => a.start_min - b.start_min || a.number - b.number;
+
+/**
+ * Bugungi reja: kim taxminan qachon kiradi, kimning vaqti suriladi.
+ * busy = band vaqtlar (yangi yozilish shu oraliqlarga tushmaydi).
+ */
+function todayPlan(s: WorkSchedule, rows: DayRow[], now: Date, onBreak: boolean) {
+  const nowMin = tashkentClock(now).minutes;
+  const cur = rows.find((r) => r.status === "called");
+  const current = cur
+    ? { calledAt: cur.called_at ? tashkentClock(new Date(cur.called_at)).minutes : nowMin, minutes: cur.minutes }
+    : null;
+  const waiting = rows.filter((r) => r.status === "waiting").sort(byStart);
+  const plan = planDay(s, {
+    now: nowMin,
+    current,
+    onBreak,
+    others: rows.filter((r) => r.status !== "waiting").map((r) => ({ start: r.start_min, minutes: r.minutes })),
+    // Bir kunda bitta "ertaroq keling" taklifi yetarli: bemorni ko'p bezovta qilmaymiz
+    waiting: waiting.map((r) => ({
+      id: r.id,
+      start: r.start_min,
+      minutes: r.minutes,
+      noPull: r.no_pull || r.prev_start_min != null,
+    })),
+  });
+  const busy: [number, number][] = [];
+  if (current) busy.push([current.calledAt, Math.max(current.calledAt + current.minutes, nowMin + 3)]);
+  for (const [i, p] of plan.entries()) {
+    const w = waiting[i];
+    busy.push([Math.min(w.start_min, p.start), p.est + w.minutes]);
+    // "Ertaroq" taklif qilingan bemorning eski vaqti ham band: u "ulgurmayman" deyishi mumkin
+    if (w.prev_start_min != null) busy.push([w.prev_start_min, w.prev_start_min + w.minutes]);
+  }
+  return { nowMin, waiting, plan, busy };
+}
+
+/** Boshqa kunning band vaqtlari: yozilganlar (va eski vaqtini kutayotganlar). */
+function plainBusy(rows: DayRow[]): [number, number][] {
+  const busy: [number, number][] = [];
+  for (const r of rows) {
+    if (r.status !== "waiting" && r.status !== "called") continue;
+    busy.push([r.start_min, r.start_min + r.minutes]);
+    if (r.prev_start_min != null) busy.push([r.prev_start_min, r.prev_start_min + r.minutes]);
+  }
+  return busy;
+}
+
+interface Availability {
+  nextFree: Doctor["nextFree"];
+  full: boolean;
+}
+
+function toDoctor(r: any, now: Date, avail: Availability): Doctor {
   return {
     id: r.id,
     fullName: r.full_name,
@@ -108,12 +181,10 @@ function toDoctor(r: any, now: Date): Doctor {
       lunchEnd: formatTime(r.lunch_end),
       workDays: r.work_days,
       daysText: formatDays(r.work_days),
-      visitMinutes: r.visit_minutes,
     },
-    avgMinutes: Math.round(t.avg),
-    dayState: t.state,
-    nextAt: t.full ? null : formatTime(t.newcomerAt),
-    full: t.full,
+    dayState: dayState(scheduleOf(r), tashkentClock(now)),
+    nextFree: avail.nextFree,
+    full: avail.full,
   };
 }
 
@@ -129,15 +200,7 @@ const DOCTOR_SELECT = `
            WHERE t.doctor_id = d.id AND t.day = $1 AND t.status = 'waiting') AS waiting,
          (SELECT t.number FROM tickets t
            WHERE t.doctor_id = d.id AND t.day = $1 AND t.status = 'called') AS current,
-         (SELECT t.called_at FROM tickets t
-           WHERE t.doctor_id = d.id AND t.day = $1 AND t.status = 'called') AS current_called_at,
-         d.work_start, d.work_end, d.lunch_start, d.lunch_end, d.work_days, d.visit_minutes,
-         -- Oxirgi 30 ta qabulning o'rtacha (mediana) davomiyligi. 5 tadan kam bo'lsa, jadvaldagi raqam.
-         (SELECT CASE WHEN count(*) >= 5 THEN round(percentile_cont(0.5) WITHIN GROUP (ORDER BY x.m))::int END
-            FROM (SELECT extract(epoch FROM t.finished_at - t.called_at) / 60 AS m FROM tickets t
-                   WHERE t.doctor_id = d.id AND t.status = 'done' AND t.called_at IS NOT NULL
-                     AND t.finished_at - t.called_at BETWEEN interval '2 minutes' AND interval '2 hours'
-                   ORDER BY t.finished_at DESC LIMIT 30) x) AS learned_minutes,
+         d.work_start, d.work_end, d.lunch_start, d.lunch_end, d.work_days,
          floor(extract(epoch FROM d.photo_at))::int AS photo_v,
          (SELECT count(*)::int FROM tickets t WHERE t.doctor_id = d.id AND t.status = 'done') AS served,
          (SELECT round(avg(r.stars), 1)::float8 FROM ratings r WHERE r.doctor_id = d.id) AS rating,
@@ -147,13 +210,17 @@ const DOCTOR_SELECT = `
    WHERE d.active AND d.approved`;
 
 /** Navbat amallari uchun shifokor qatori (rasm baytlarisiz, ular katta). */
-const DOCTOR_LOCK_COLUMNS = "d.id, d.full_name, d.department_id, d.room, d.user_id, d.accepting, d.on_break, d.active, d.approved";
+const DOCTOR_LOCK_COLUMNS =
+  "d.id, d.full_name, d.department_id, d.room, d.user_id, d.accepting, d.on_break, d.active, d.approved, " +
+  "d.work_start, d.work_end, d.lunch_start, d.lunch_end, d.work_days";
+
+const DAY_ROW_COLUMNS = "id, number, status, start_min, minutes, prev_start_min, no_pull, called_at";
 
 const TICKET_VIEW_SELECT = `
-  SELECT t.*, d.full_name AS doctor_name, d.room, d.on_break, dep.name AS department_name,
+  SELECT t.*, t.day::text AS day_text, d.full_name AS doctor_name, d.room, d.on_break, dep.name AS department_name,
          (SELECT count(*)::int FROM tickets w
-           WHERE w.doctor_id = t.doctor_id AND w.day = t.day
-             AND w.status = 'waiting' AND w.number < t.number) AS ahead
+           WHERE w.doctor_id = t.doctor_id AND w.day = t.day AND w.status = 'waiting'
+             AND (w.start_min, w.number) < (t.start_min, t.number)) AS ahead
     FROM tickets t
     JOIN doctors d ON d.id = t.doctor_id
     JOIN departments dep ON dep.id = d.department_id`;
@@ -166,8 +233,9 @@ function toTicketView(r: any): TicketView {
     room: r.room,
     doctorOnBreak: r.on_break,
     ahead: r.status === "waiting" ? r.ahead : 0,
-    etaAt: null, // withEta() to'ldiradi
-    etaMinutes: null,
+    dayLabel: "", // withPlan() to'ldiradi
+    arriveBy: formatTime(Math.max(0, r.start_min - ARRIVE_EARLY)),
+    oldStartAt: r.prev_start_min == null ? null : formatTime(r.prev_start_min),
   };
 }
 
@@ -236,22 +304,77 @@ export class QueueService {
        ORDER BY (d.accepting AND NOT d.on_break) DESC, d.full_name`,
       [this.today(), departmentId ?? null],
     );
-    return rows.map((r) => toDoctor(r, this.now()));
+    const avail = await this.availability(this.db, rows);
+    return rows.map((r) => toDoctor(r, this.now(), avail.get(r.id)!));
   }
 
   async getDoctor(doctorId: number): Promise<Doctor> {
     return this.loadDoctor(this.db, doctorId, this.today());
   }
 
+  /** Yo'nalishning xizmatlari (plomba, tish olish...) va ularning taxminiy vaqti. */
+  async listServices(departmentId?: number): Promise<Service[]> {
+    const { rows } = await this.db.query(
+      `SELECT id, department_id, name, minutes FROM services
+        WHERE active AND ($1::int IS NULL OR department_id = $1) ORDER BY department_id, sort, id`,
+      [departmentId ?? null],
+    );
+    return rows.map((r) => ({ id: r.id, departmentId: r.department_id, name: r.name, minutes: r.minutes }));
+  }
+
+  /**
+   * Yozilish ekrani: shifokorning xizmatlari, 7 kun va tanlangan kunning bo'sh vaqtlari.
+   * Kun berilmasa: bo'sh vaqti bor birinchi kun.
+   */
+  async bookingOptions(doctorId: number, opts: { serviceId?: number; day?: string } = {}): Promise<BookingOptions> {
+    const { rows } = await this.db.query(
+      `SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d WHERE id = $1 AND active AND approved`,
+      [doctorId],
+    );
+    const doctor = rows[0];
+    if (!doctor) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
+    const services = await this.listServices(doctor.department_id);
+    const service = services.find((x) => x.id === opts.serviceId) ?? services[0];
+    const minutes = service?.minutes ?? FALLBACK_MINUTES;
+
+    const today = this.today();
+    const s = scheduleOf(doctor);
+    const days: BookingOptions["days"] = [];
+    const slotsOf = new Map<string, number[]>();
+    for (let i = 0; i < BOOK_DAYS; i++) {
+      const day = addDays(today, i);
+      let open = doctor.user_id != null && isWorkDay(s, day);
+      if (open && i === 0) open = doctor.accepting && !doctor.on_break;
+      if (open) {
+        const slots = freeSlots(s, await this.busyOn(this.db, doctor, day), minutes, this.fromMinute(day));
+        slotsOf.set(day, slots);
+        open = slots.length > 0;
+      }
+      days.push({ day, short: dayShort(day, today), label: dayLabel(day, today), open });
+    }
+    const day = days.find((d) => d.day === opts.day)?.day ?? days.find((d) => d.open)?.day ?? today;
+    return {
+      services,
+      serviceId: service?.id ?? 0,
+      days,
+      day,
+      slots: (slotsOf.get(day) ?? []).map(formatTime),
+    };
+  }
+
   // =====================================================================
   // BEMOR
   // =====================================================================
 
-  /** Bemor o'zi navbat oladi. */
-  async takeTicket(telegramId: number, doctorId: number): Promise<TicketView> {
+  /**
+   * Bemor o'zi vaqtga yoziladi: xizmat (qancha davom etishi uchun), kun va vaqt.
+   * Berilmasa: birinchi xizmat ("Ko'rik"), bugun, eng yaqin bo'sh vaqt.
+   */
+  async takeTicket(telegramId: number, doctorId: number, opts: BookingChoice = {}): Promise<TicketView> {
     return this.db.transaction(async (tx) => {
       const user = await this.actor(tx, telegramId);
       const ticketId = await this.createTicket(tx, doctorId, {
+        ...opts,
         userId: user.id,
         name: user.fullName,
         phone: user.phone,
@@ -262,16 +385,39 @@ export class QueueService {
     });
   }
 
-  /** Bemorning bugungi navbatlari (kutayotgan, xonadagi va "kelmadi" bo'lganlari). */
+  /** Bemorning yozilishlari: bugungi (kutayotgan, xonadagi, "kelmadi") va keyingi kunlardagi. */
   async myTickets(telegramId: number): Promise<TicketView[]> {
     const user = await this.actor(this.db, telegramId);
     const { rows } = await this.db.query(
       `${TICKET_VIEW_SELECT}
-       WHERE t.user_id = $1 AND t.day = $2 AND t.status IN ('waiting', 'called', 'no_show')
-       ORDER BY t.created_at`,
+       WHERE t.user_id = $1
+         AND ((t.day = $2 AND t.status IN ('waiting', 'called', 'no_show'))
+           OR (t.day > $2 AND t.status = 'waiting'))
+       ORDER BY t.day, t.start_min`,
       [user.id, this.today()],
     );
-    return this.withEta(this.db, rows.map(toTicketView));
+    return this.withPlan(this.db, rows.map(toTicketView));
+  }
+
+  /**
+   * Bemor "ertaroq keling" xabariga "Ulgurmayman" desa: eski vaqti qaytadi
+   * va bugun boshqa ertaroqqa chaqirilmaydi.
+   */
+  async keepOldTime(telegramId: number, ticketId: number): Promise<TicketView> {
+    return this.db.transaction(async (tx) => {
+      const user = await this.actor(tx, telegramId);
+      await this.lockDoctorOfTicket(tx, ticketId);
+      const t = await this.lockTicket(tx, ticketId);
+      if (t.user_id !== user.id) throw new AppError("FORBIDDEN", "Bu sizning navbatingiz emas.");
+      if (t.status !== "waiting" || t.prev_start_min == null) {
+        throw new AppError("NOTHING_TO_DO", "Vaqtingiz o\u2018zgarmagan.");
+      }
+      await tx.query(
+        `UPDATE tickets SET start_min = prev_start_min, prev_start_min = NULL, no_pull = true WHERE id = $1`,
+        [t.id],
+      );
+      return this.loadTicketView(tx, t.id);
+    });
   }
 
   /** Navbatni bekor qilish: bemor o'zinikini, registratura va admin istalganini. */
@@ -289,13 +435,16 @@ export class QueueService {
         throw new AppError("NOTHING_TO_DO", "Bu navbat allaqachon yopilgan.");
       }
 
-      await tx.query(`UPDATE tickets SET status = 'cancelled', finished_at = $2 WHERE id = $1`, [t.id, this.now()]);
+      await tx.query(
+        `UPDATE tickets SET status = 'cancelled', finished_at = $2, prev_start_min = NULL WHERE id = $1`,
+        [t.id, this.now()],
+      );
 
       const notices: Notice[] = [];
       if (!own && t.telegram_id != null) {
         notices.push(this.notice(t, doctor, "cancelled", 0));
       }
-      notices.push(...(await this.thresholdNotices(tx, doctor, this.today())));
+      notices.push(...(await this.replan(tx, doctor, t.day_text)));
       return notices;
     });
   }
@@ -308,7 +457,7 @@ export class QueueService {
   async takeTicketForWalkIn(
     telegramId: number,
     doctorId: number,
-    patient: { fullName: string; phone?: string | null },
+    patient: { fullName: string; phone?: string | null } & BookingChoice,
   ): Promise<TicketView> {
     const name = cleanName(patient.fullName);
     if (!name) throw new AppError("BAD_INPUT", "Bemorning ism va familiyasini yozing.");
@@ -322,6 +471,9 @@ export class QueueService {
       const user = await this.actor(tx, telegramId);
       this.requireRole(user, STAFF);
       const ticketId = await this.createTicket(tx, doctorId, {
+        serviceId: patient.serviceId,
+        day: patient.day,
+        time: patient.time,
         userId: null,
         name,
         phone,
@@ -359,17 +511,33 @@ export class QueueService {
 
     const doctor = await this.loadDoctor(this.db, id, day);
     const { rows } = await this.db.query(
-      `SELECT * FROM tickets
+      `SELECT *, day::text AS day_text FROM tickets
         WHERE doctor_id = $1 AND day = $2 AND status IN ('waiting', 'called', 'no_show')
-        ORDER BY number`,
+        ORDER BY start_min, number`,
       [id, day],
     );
     const tickets = rows.map(toTicket);
+    const { rows: dayRows } = await this.db.query(
+      `SELECT ${DAY_ROW_COLUMNS} FROM tickets WHERE doctor_id = $1 AND day = $2`,
+      [id, day],
+    );
+    const plan = todayPlan(scheduleOf(await this.doctorRow(this.db, id)), dayRows, this.now(), doctor.onBreak);
+    for (const t of tickets) {
+      const p = plan.plan.find((x) => x.id === t.id);
+      if (p) t.etaAt = formatTime(p.est);
+    }
+    // Keyingi kunlarga nechta odam yozilgan
+    const { rows: ahead } = await this.db.query(
+      `SELECT day::text AS day, count(*)::int AS n FROM tickets
+        WHERE doctor_id = $1 AND day > $2 AND status = 'waiting' GROUP BY day ORDER BY day`,
+      [id, day],
+    );
     return {
       doctor,
       current: tickets.find((t) => t.status === "called") ?? null,
       waiting: tickets.filter((t) => t.status === "waiting"),
       noShow: tickets.filter((t) => t.status === "no_show"),
+      upcoming: ahead.map((r) => ({ day: r.day, label: dayLabel(r.day, day), count: r.n })),
     };
   }
 
@@ -413,7 +581,7 @@ export class QueueService {
 
       const notices: Notice[] = [];
       if (t.telegram_id != null) notices.push(this.notice(t, doctor, "returned", 0));
-      notices.push(...(await this.thresholdNotices(tx, doctor, day)));
+      notices.push(...(await this.replan(tx, doctor, day)));
       return notices;
     });
   }
@@ -438,7 +606,7 @@ export class QueueService {
       const { rows } = await tx.query(
         `UPDATE tickets t SET status = 'done', finished_at = $3
           WHERE doctor_id = $1 AND day = $2 AND status = 'called'
-          RETURNING t.*, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
+          RETURNING t.*, t.day::text AS day_text, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
         [doctor.id, day, this.now()],
       );
       // Qabuldan chiqqan bemorga: "Shifokorni baholang" (o'zini o'zi qabul qilgan shifokorga emas)
@@ -460,7 +628,7 @@ export class QueueService {
         `UPDATE tickets t SET status = 'no_show', finished_at = $3
           FROM (SELECT id FROM tickets WHERE doctor_id = $1 AND day = $2 AND status = 'called') c
          WHERE t.id = c.id
-         RETURNING t.*, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
+         RETURNING t.*, t.day::text AS day_text, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
         [doctor.id, day, this.now()],
       );
       const skipped = rows[0];
@@ -483,7 +651,7 @@ export class QueueService {
       const { rows } = await tx.query(
         `SELECT t.*, u.telegram_id FROM tickets t JOIN users u ON u.id = t.user_id
           WHERE t.doctor_id = $1 AND t.day = $2 AND t.status = 'waiting'
-          ORDER BY t.number`,
+          ORDER BY t.start_min, t.number`,
         [doctor.id, this.today()],
       );
       return rows.map((r, i) => this.notice(r, doctor, onBreak ? "break" : "resumed", i));
@@ -522,6 +690,10 @@ export class QueueService {
        ON CONFLICT (name) DO UPDATE SET icon = EXCLUDED.icon
        RETURNING id, name, icon, hint, section`,
       [clean, icon],
+    );
+    await this.db.query(
+      `INSERT INTO services (department_id, name, minutes) VALUES ($1, 'Ko\u2018rik', $2) ON CONFLICT DO NOTHING`,
+      [rows[0].id, FALLBACK_MINUTES],
     );
     return rows[0];
   }
@@ -760,7 +932,7 @@ export class QueueService {
    */
   async setSchedule(
     telegramId: number,
-    input: { workStart: string; workEnd: string; lunchStart: string; lunchEnd: string; workDays: string; visitMinutes: number },
+    input: { workStart: string; workEnd: string; lunchStart: string; lunchEnd: string; workDays: string },
     doctorId?: number,
   ): Promise<Doctor> {
     const workStart = parseTime(input.workStart);
@@ -776,10 +948,6 @@ export class QueueService {
     }
     const workDays = [...new Set(String(input.workDays ?? "").replace(/[^1-7]/g, ""))].sort().join("");
     if (!workDays) throw new AppError("BAD_INPUT", "Kamida bitta ish kunini tanlang.");
-    const visitMinutes = Number(input.visitMinutes);
-    if (!Number.isInteger(visitMinutes) || visitMinutes < 5 || visitMinutes > 120) {
-      throw new AppError("BAD_INPUT", "Bitta bemorga 5 dan 120 daqiqagacha vaqt tanlang.");
-    }
 
     const user = await this.actor(this.db, telegramId);
     let id = doctorId;
@@ -790,22 +958,23 @@ export class QueueService {
       this.requireRole(user, ["admin"]);
     }
     const { rows } = await this.db.query(
-      `UPDATE doctors SET work_start = $2, work_end = $3, lunch_start = $4, lunch_end = $5, work_days = $6, visit_minutes = $7
+      `UPDATE doctors SET work_start = $2, work_end = $3, lunch_start = $4, lunch_end = $5, work_days = $6
         WHERE id = $1 AND active RETURNING id`,
-      [id, workStart, workEnd, lunchStart, lunchEnd, workDays, visitMinutes],
+      [id, workStart, workEnd, lunchStart, lunchEnd, workDays],
     );
     if (!rows[0]) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
     return this.loadDoctor(this.db, id, this.today());
   }
 
   /**
-   * Har daqiqada chaqiriladi: vaqt o'tgani sari kimgadir "yetib keling" xabari kerak bo'lib qoladi
-   * (masalan, oldingi bemor uzoq qolib, keyin tez chiqib ketganda). Xabar bir marta boradi.
+   * Har daqiqada chaqiriladi: bugungi jadvallarni hozirgi holatga moslaydi.
+   * Eslatma ("1 soatdan keyin klinikada bo'ling"), "ertaroq keldi", "surildi", "siz keyingisiz"
+   * xabarlari shu yerda paydo bo'ladi. Har xabar bir marta boradi.
    */
   async tick(): Promise<Notice[]> {
     const day = this.today();
     const { rows } = await this.db.query(
-      `SELECT DISTINCT doctor_id FROM tickets WHERE day = $1 AND status = 'waiting' AND NOT notified_3`,
+      `SELECT DISTINCT doctor_id FROM tickets WHERE day = $1 AND status = 'waiting'`,
       [day],
     );
     const notices: Notice[] = [];
@@ -816,11 +985,83 @@ export class QueueService {
             `SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d WHERE id = $1 AND active AND approved FOR UPDATE`,
             [r.doctor_id],
           );
-          return d[0] && !d[0].on_break ? this.thresholdNotices(tx, d[0], day) : [];
+          return d[0] ? this.replan(tx, d[0], day) : [];
         })),
       );
     }
     return notices;
+  }
+
+  /**
+   * Qabul qancha davom etishini o'zgartirish. Shifokor bemorni ko'rib, "bu 1 soat oladi" desa
+   * yoki ichkaridagi bemor cho'zilsa ("+15 daqiqa"). Keyingilarning vaqti shunga qarab suriladi.
+   */
+  async setTicketMinutes(telegramId: number, ticketId: number, minutes: number): Promise<Notice[]> {
+    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 240) {
+      throw new AppError("BAD_INPUT", "5 daqiqadan 4 soatgacha vaqt tanlang.");
+    }
+    return this.db.transaction(async (tx) => {
+      const user = await this.actor(tx, telegramId);
+      const doctor = await this.lockDoctorOfTicket(tx, ticketId);
+      if (doctor.user_id !== user.id) this.requireRole(user, STAFF);
+      const t = await this.lockTicket(tx, ticketId);
+      if ((t.status !== "waiting" && t.status !== "called") || t.day_text < this.today()) {
+        throw new AppError("NOTHING_TO_DO", "Bu navbat allaqachon yopilgan.");
+      }
+      await tx.query(`UPDATE tickets SET minutes = $2 WHERE id = $1`, [t.id, minutes]);
+      return this.replan(tx, doctor, t.day_text);
+    });
+  }
+
+  // =====================================================================
+  // XIZMATLAR (admin): nima qilinadi va taxminan qancha vaqt oladi
+  // =====================================================================
+
+  async saveService(
+    telegramId: number,
+    input: { id?: number; departmentId: number; name: string; minutes: number },
+  ): Promise<Service> {
+    const user = await this.actor(this.db, telegramId);
+    this.requireRole(user, ["admin"]);
+    const name = cleanName(input.name);
+    if (!name) throw new AppError("BAD_INPUT", "Xizmat nomini yozing. Masalan: Plomba qo\u2018yish");
+    const minutes = Number(input.minutes);
+    if (!Number.isInteger(minutes) || minutes < 5 || minutes > 240) {
+      throw new AppError("BAD_INPUT", "Vaqt 5 daqiqadan 4 soatgacha bo\u2018lsin.");
+    }
+    try {
+      const { rows } = input.id
+        ? await this.db.query(
+            `UPDATE services SET name = $2, minutes = $3, active = true WHERE id = $1 RETURNING *`,
+            [input.id, name, minutes],
+          )
+        : await this.db.query(
+            `INSERT INTO services (department_id, name, minutes, sort)
+             VALUES ($1, $2, $3, (SELECT coalesce(max(sort), 0) + 1 FROM services WHERE department_id = $1))
+             ON CONFLICT (department_id, name) DO UPDATE SET minutes = EXCLUDED.minutes, active = true
+             RETURNING *`,
+            [input.departmentId, name, minutes],
+          );
+      if (!rows[0]) throw new AppError("NOT_FOUND", "Xizmat topilmadi.");
+      const r = rows[0];
+      return { id: r.id, departmentId: r.department_id, name: r.name, minutes: r.minutes };
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      const msg = String((err as Error).message);
+      if (msg.includes("foreign key")) throw new AppError("NOT_FOUND", "Bo\u2018lim topilmadi.");
+      if (msg.includes("unique")) throw new AppError("BAD_INPUT", "Bu nomli xizmat allaqachon bor.");
+      throw err;
+    }
+  }
+
+  /** Xizmatni ro'yxatdan olish (eski yozilishlarga ta'sir qilmaydi). */
+  async removeService(telegramId: number, serviceId: number): Promise<void> {
+    const user = await this.actor(this.db, telegramId);
+    this.requireRole(user, ["admin"]);
+    const { rows } = await this.db.query(`UPDATE services SET active = false WHERE id = $1 AND active RETURNING id`, [
+      serviceId,
+    ]);
+    if (!rows[0]) throw new AppError("NOT_FOUND", "Xizmat topilmadi.");
   }
 
   // =====================================================================
@@ -999,12 +1240,72 @@ export class QueueService {
   private async loadDoctor(sql: Sql, doctorId: number, day: string): Promise<Doctor> {
     const { rows } = await sql.query(`${DOCTOR_SELECT} AND d.id = $2`, [day, doctorId]);
     if (!rows[0]) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
-    return toDoctor(rows[0], this.now());
+    const avail = await this.availability(sql, rows);
+    return toDoctor(rows[0], this.now(), avail.get(doctorId)!);
   }
 
   private async loadTicketView(sql: Sql, ticketId: number): Promise<TicketView> {
     const { rows } = await sql.query(`${TICKET_VIEW_SELECT} WHERE t.id = $1`, [ticketId]);
-    return (await this.withEta(sql, [toTicketView(rows[0])]))[0];
+    return (await this.withPlan(sql, [toTicketView(rows[0])]))[0];
+  }
+
+  /** Bugun bo'lsa hozirgi daqiqa (o'tgan vaqtga yozilmaydi), boshqa kun 0. */
+  private fromMinute(day: string): number {
+    return day === this.today() ? tashkentClock(this.now()).minutes : 0;
+  }
+
+  private async dayRows(sql: Sql, doctorId: number, day: string): Promise<DayRow[]> {
+    const { rows } = await sql.query(`SELECT ${DAY_ROW_COLUMNS} FROM tickets WHERE doctor_id = $1 AND day = $2`, [
+      doctorId,
+      day,
+    ]);
+    return rows as DayRow[];
+  }
+
+  /** Shifokorning shu kundagi band vaqtlari (bugun: hozirgi holat va surilishlar bilan). */
+  private async busyOn(sql: Sql, doctor: any, day: string): Promise<[number, number][]> {
+    const rows = await this.dayRows(sql, doctor.id, day);
+    return day === this.today() ? todayPlan(scheduleOf(doctor), rows, this.now(), doctor.on_break).busy : plainBusy(rows);
+  }
+
+  /**
+   * Har shifokorning eng yaqin bo'sh vaqti (yo'nalishdagi eng qisqa xizmat uchun) va
+   * bugun bo'sh vaqt qolgan-qolmagani. Ro'yxat uchun hamma shifokorni birdaniga hisoblaydi.
+   */
+  private async availability(sql: Sql, doctors: any[]): Promise<Map<number, Availability>> {
+    const result = new Map<number, Availability>();
+    if (doctors.length === 0) return result;
+    const today = this.today();
+    const ids = doctors.map((d) => d.id);
+    const { rows: tickets } = await sql.query(
+      `SELECT doctor_id, day::text AS day_text, ${DAY_ROW_COLUMNS} FROM tickets
+        WHERE doctor_id = ANY($1::int[]) AND day BETWEEN $2 AND $3`,
+      [ids, today, addDays(today, BOOK_DAYS - 1)],
+    );
+    const { rows: shortest } = await sql.query(
+      `SELECT department_id, min(minutes)::int AS m FROM services WHERE active GROUP BY department_id`,
+    );
+    const minOf = new Map(shortest.map((r) => [r.department_id, r.m as number]));
+
+    for (const d of doctors) {
+      const s = scheduleOf(d);
+      const minutes = minOf.get(d.department_id) ?? FALLBACK_MINUTES;
+      let nextFree: Availability["nextFree"] = null;
+      let full = true;
+      for (let i = 0; i < BOOK_DAYS && d.user_id != null; i++) {
+        const day = addDays(today, i);
+        if (!isWorkDay(s, day) || (i === 0 && (!d.accepting || d.on_break))) continue;
+        const rows = tickets.filter((t) => t.doctor_id === d.id && t.day_text === day) as DayRow[];
+        const busy = i === 0 ? todayPlan(s, rows, this.now(), d.on_break).busy : plainBusy(rows);
+        const slots = freeSlots(s, busy, minutes, this.fromMinute(day));
+        if (slots.length === 0) continue;
+        if (i === 0) full = false;
+        nextFree = { day, label: dayLabel(day, today), time: formatTime(slots[0]) };
+        break;
+      }
+      result.set(d.id, { nextFree, full });
+    }
+    return result;
   }
 
   // Bir vaqtda kelgan so'rovlar bir-biriga xalaqit bermasligi uchun avval shifokor
@@ -1044,13 +1345,20 @@ export class QueueService {
     return rows[0];
   }
 
-  /** Yangi navbat raqami berish: hamma tekshiruvlar va raqam shu yerda. */
+  /**
+   * Vaqtga yozish: hamma tekshiruvlar, bo'sh vaqtni tanlash va raqam shu yerda.
+   * Qaysi xizmat tanlangani saqlanmaydi: faqat qancha davom etishi (minutes).
+   */
   private async createTicket(
     tx: Sql,
     doctorId: number,
-    p: { userId: number | null; name: string; phone: string | null; createdBy: number; selfService: boolean },
+    p: BookingChoice & { userId: number | null; name: string; phone: string | null; createdBy: number; selfService: boolean },
   ): Promise<number> {
-    const day = this.today();
+    const today = this.today();
+    const day = p.day ?? today;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < today || day > addDays(today, BOOK_DAYS - 1)) {
+      throw new AppError("BAD_INPUT", `Faqat ${BOOK_DAYS} kun oldinga yozilsa bo\u2018ladi.`);
+    }
     const { rows } = await tx.query(`SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d WHERE id = $1 AND active AND approved FOR UPDATE`, [doctorId]);
     const doctor = rows[0];
     if (!doctor) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
@@ -1058,34 +1366,71 @@ export class QueueService {
       // Telegrami ulanmagan shifokorda "Keyingisi"ni bosadigan odam yo'q: navbat yurmaydi
       throw new AppError("DOCTOR_NOT_LINKED", "Bu shifokor hali onlayn navbat bermaydi. Tez orada ulanadi.");
     }
-    const t = timing(await this.doctorRow(tx, doctorId, day), this.now());
-    if (t.state === "dayoff") throw new AppError("DOCTOR_CLOSED", "Bugun shifokorning dam olish kuni.");
-    if (t.state === "after") {
-      throw new AppError("DOCTOR_CLOSED", `Bugungi qabul tugadi (${formatTime(t.schedule.workEnd)} gacha). Ertaga navbat oling.`);
+    const s = scheduleOf(doctor);
+    if (!isWorkDay(s, day)) {
+      throw new AppError("DOCTOR_CLOSED", day === today ? "Bugun shifokorning dam olish kuni." : "Bu kun shifokorning dam olish kuni.");
     }
-    if (p.selfService && t.full) {
-      throw new AppError("DAY_FULL", "Bugungi ish vaqtiga navbat to\u2018ldi. Ertaga navbat oling.");
-    }
-    if (!doctor.accepting) throw new AppError("DOCTOR_NOT_ACCEPTING", "Bu shifokorda bugun qabul yo\u2018q.");
-    if (doctor.on_break) {
-      throw new AppError("DOCTOR_ON_BREAK", "Shifokor tanaffusda. Yangi navbat birozdan keyin ochiladi.");
-    }
-
-    if (p.userId !== null) {
-      const existing = await tx.query(
-        `SELECT number FROM tickets
-          WHERE doctor_id = $1 AND day = $2 AND user_id = $3 AND status IN ('waiting', 'called')`,
-        [doctorId, day, p.userId],
-      );
-      if (existing.rows[0]) {
-        throw new AppError(
-          "ALREADY_IN_QUEUE",
-          `Sizda bu shifokorga navbat bor: ${existing.rows[0].number}-raqam.`,
-        );
+    if (day === today) {
+      if (dayState(s, tashkentClock(this.now())) === "after") {
+        throw new AppError("DOCTOR_CLOSED", `Bugungi qabul tugadi (${formatTime(s.workEnd)} gacha). Boshqa kunga yoziling.`);
+      }
+      if (!doctor.accepting) throw new AppError("DOCTOR_NOT_ACCEPTING", "Bu shifokorda bugun qabul yo\u2018q.");
+      if (doctor.on_break) {
+        throw new AppError("DOCTOR_ON_BREAK", "Shifokor tanaffusda. Yangi navbat birozdan keyin ochiladi.");
       }
     }
 
-    // Raqam: shu shifokorda bugun oxirgi raqam + 1 (birinchisi 1).
+    // Qabul qancha davom etadi: tanlangan xizmatdan (bo'lmasa, yo'nalishning birinchi xizmati)
+    const svc = await tx.query(
+      `SELECT minutes FROM services WHERE department_id = $1 AND active AND ($2::int IS NULL OR id = $2)
+        ORDER BY sort, id LIMIT 1`,
+      [doctor.department_id, p.serviceId ?? null],
+    );
+    if (p.serviceId != null && !svc.rows[0]) throw new AppError("NOT_FOUND", "Xizmat topilmadi. Qaytadan tanlang.");
+    const minutes: number = svc.rows[0]?.minutes ?? FALLBACK_MINUTES;
+
+    if (p.userId !== null) {
+      const existing = await tx.query(
+        `SELECT day::text AS day, start_min FROM tickets
+          WHERE doctor_id = $1 AND day >= $2 AND user_id = $3 AND status IN ('waiting', 'called')`,
+        [doctorId, today, p.userId],
+      );
+      if (existing.rows[0]) {
+        const e = existing.rows[0];
+        throw new AppError(
+          "ALREADY_IN_QUEUE",
+          `Sizda bu shifokorga yozilish bor: ${dayLabel(e.day, today).toLowerCase()}, ${formatTime(e.start_min)}.`,
+        );
+      }
+      const active = await tx.query(
+        `SELECT count(*)::int AS n FROM tickets WHERE user_id = $1 AND day >= $2 AND status IN ('waiting', 'called')`,
+        [p.userId, today],
+      );
+      if (p.selfService && active.rows[0].n >= MAX_ACTIVE) {
+        throw new AppError("BAD_INPUT", `Bir vaqtda ${MAX_ACTIVE} tadan ko\u2018p yozilib bo\u2018lmaydi.`);
+      }
+    }
+
+    // Vaqt: tanlangan bo'sh vaqt yoki eng yaqini
+    const busy = await this.busyOn(tx, doctor, day);
+    const slots = freeSlots(s, busy, minutes, this.fromMinute(day));
+    let start: number;
+    if (p.time) {
+      const wanted = parseTime(p.time);
+      if (wanted === null || !slots.includes(wanted)) {
+        throw new AppError("SLOT_TAKEN", "Bu vaqt band bo\u2018lib qoldi. Boshqa vaqtni tanlang.");
+      }
+      start = wanted;
+    } else if (slots.length > 0) {
+      start = slots[0];
+    } else if (!p.selfService) {
+      // Registratura: bo'sh vaqt qolmagan bo'lsa ham oxiriga yozadi (odam oldida turibdi)
+      start = Math.max(this.fromMinute(day), s.workStart, ...busy.map(([, end]) => end));
+    } else {
+      throw new AppError("DAY_FULL", "Bu kunga bo\u2018sh vaqt qolmadi. Boshqa kunni tanlang.");
+    }
+
+    // Raqam: shu shifokorda shu kun oxirgi raqam + 1 (birinchisi 1).
     const counter = await tx.query(
       `INSERT INTO daily_counters (doctor_id, day, last_number) VALUES ($1, $2, 1)
        ON CONFLICT (doctor_id, day) DO UPDATE SET last_number = daily_counters.last_number + 1
@@ -1094,26 +1439,19 @@ export class QueueService {
     );
     const number: number = counter.rows[0].last_number;
 
-    const aheadRes = await tx.query(
-      `SELECT count(*)::int AS n FROM tickets WHERE doctor_id = $1 AND day = $2 AND status = 'waiting'`,
-      [doctorId, day],
-    );
-    const ahead: number = aheadRes.rows[0].n;
-
-    // Navbat olgan payt oldida kam odam bo'lsa (yoki 30 daqiqadan kam qolgan bo'lsa),
-    // "yetib keling" xabarini qayta yubormaymiz: bemor buni ekranda ko'rib turibdi.
-    const soon = t.startAt(ahead) - t.clock.minutes <= COME_BEFORE_MINUTES;
+    // Yaqin vaqtga yozilgan bo'lsa, eslatma kerak emas: bemor hozirgina ko'rdi
+    const soon = day === today && start - this.fromMinute(day) <= REMIND_BEFORE + 30;
     const ins = await tx.query(
       `INSERT INTO tickets (doctor_id, day, number, user_id, patient_name, patient_phone, created_by,
-                            notified_3, notified_1)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                            notified_3, start_min, minutes)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
        RETURNING id`,
-      [doctorId, day, number, p.userId, p.name, p.phone, p.createdBy, ahead <= 3 || soon, ahead <= 1],
+      [doctorId, day, number, p.userId, p.name, p.phone, p.createdBy, soon, start, minutes],
     );
     return ins.rows[0].id;
   }
 
-  /** Navbatdagi birinchi bemorni xonaga chaqiradi. */
+  /** Navbatdagi birinchi bemorni (vaqti eng erta) xonaga chaqiradi. */
   private async callFirstWaiting(
     tx: Sql,
     doctor: any,
@@ -1121,79 +1459,101 @@ export class QueueService {
     notices: Notice[],
   ): Promise<{ current: Ticket | null; notices: Notice[] }> {
     const { rows } = await tx.query(
-      `UPDATE tickets t SET status = 'called', called_at = $3
+      `UPDATE tickets t SET status = 'called', called_at = $3, prev_start_min = NULL
          FROM (SELECT id FROM tickets
                 WHERE doctor_id = $1 AND day = $2 AND status = 'waiting'
-                ORDER BY number LIMIT 1) n
+                ORDER BY start_min, number LIMIT 1) n
         WHERE t.id = n.id
-        RETURNING t.*, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
+        RETURNING t.*, t.day::text AS day_text, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
       [doctor.id, day, this.now()],
     );
     const called = rows[0];
     if (called && called.telegram_id != null) notices.push(this.notice(called, doctor, "your_turn", 0));
-    notices.push(...(await this.thresholdNotices(tx, doctor, day)));
+    notices.push(...(await this.replan(tx, doctor, day)));
     return { current: called ? toTicket(called) : null, notices };
   }
 
   /**
-   * Navbat o'zgargandan keyin: kimning oldida 3 yoki 1 kishi qolgan bo'lsa, xabar tayyorlaydi.
-   * Har bir xabar bir marta yuboriladi (notified_3 / notified_1).
+   * Bugungi jadvalni hozirgi holatga moslaydi va kerakli xabarlarni tayyorlaydi:
+   *  - earlier: oldingilar tez tugadi, navbatingiz ertaroq keldi (1 soatdan ko'p oldin)
+   *  - later:   shifokor cho'zildi, vaqtingiz surildi, zalda behuda kutmang
+   *  - remind:  1,5 soat qoldi: 30 daqiqa oldin klinikada bo'ling
+   *  - ready:   siz keyingisiz, eshik oldida bo'ling
+   * Shifokor qatori qulflangan bo'lishi kerak.
    */
-  private async thresholdNotices(tx: Sql, doctor: any, day: string): Promise<Notice[]> {
-    const { rows } = await tx.query(
-      `SELECT t.*, u.telegram_id FROM tickets t LEFT JOIN users u ON u.id = t.user_id
-        WHERE t.doctor_id = $1 AND t.day = $2 AND t.status = 'waiting'
-        ORDER BY t.number LIMIT 20`,
-      [doctor.id, day],
+  private async replan(tx: Sql, doctor: any, day: string): Promise<Notice[]> {
+    if (day !== this.today()) return [];
+    const rows = await this.dayRows(tx, doctor.id, day);
+    const { nowMin, waiting, plan } = todayPlan(scheduleOf(doctor), rows, this.now(), doctor.on_break);
+    if (waiting.length === 0) return [];
+    const { rows: people } = await tx.query(
+      `SELECT t.id, t.notified_1, t.notified_3, t.number, t.prev_start_min, u.telegram_id
+         FROM tickets t LEFT JOIN users u ON u.id = t.user_id
+        WHERE t.id = ANY($1::int[])`,
+      [waiting.map((w) => w.id)],
     );
-    if (rows.length === 0) return [];
-    const t = timing(await this.doctorRow(tx, doctor.id, day), this.now());
+    const byId = new Map(people.map((r) => [r.id, r]));
+
     const notices: Notice[] = [];
-    for (const [ahead, r] of rows.entries()) {
-      const etaMinutes = Math.max(0, Math.round(t.startAt(ahead) - t.clock.minutes));
-      let kind: NoticeKind | null = null;
-      if (ahead <= 1 && !r.notified_1) {
-        kind = "ready";
-        await tx.query(`UPDATE tickets SET notified_1 = true, notified_3 = true WHERE id = $1`, [r.id]);
-      } else if ((ahead <= 3 || etaMinutes <= COME_BEFORE_MINUTES) && !r.notified_3) {
-        // "Yetib keling": oldida 3 kishi qolganda YOKI taxminan 30 daqiqa qolganda (qaysi biri oldin bo'lsa)
-        kind = "come";
-        await tx.query(`UPDATE tickets SET notified_3 = true WHERE id = $1`, [r.id]);
+    for (const [i, item] of plan.entries()) {
+      const r = byId.get(item.id);
+      const say = (kind: NoticeKind, extra: Partial<Notice> = {}) => {
+        if (r.telegram_id != null) notices.push({ ...this.notice({ ...r, start_min: item.start }, doctor, kind, i), ...extra });
+      };
+      let remindSent = r.notified_3;
+      if (item.change?.kind === "earlier") {
+        const old = r.prev_start_min ?? item.change.from;
+        await tx.query(`UPDATE tickets SET start_min = $2, prev_start_min = $3, notified_3 = true WHERE id = $1`, [
+          item.id,
+          item.start,
+          old,
+        ]);
+        say("earlier", { oldStartAt: formatTime(old) });
+        remindSent = true;
+      } else if (item.change?.kind === "later") {
+        await tx.query(`UPDATE tickets SET start_min = $2, prev_start_min = NULL WHERE id = $1`, [item.id, item.start]);
+        say("later", { oldStartAt: formatTime(item.change.from) });
       }
-      if (kind && r.telegram_id != null) {
-        notices.push({ ...this.notice(r, doctor, kind, ahead), etaMinutes, etaAt: formatTime(t.startAt(ahead)) });
+      if (!remindSent && item.start - nowMin <= REMIND_BEFORE) {
+        await tx.query(`UPDATE tickets SET notified_3 = true WHERE id = $1`, [item.id]);
+        say("remind");
+      }
+      if (i === 0 && !r.notified_1 && item.est - nowMin <= 15) {
+        await tx.query(`UPDATE tickets SET notified_1 = true, notified_3 = true WHERE id = $1`, [item.id]);
+        say("ready");
       }
     }
     return notices;
   }
 
-  /** Shifokorning to'liq qatori (vaqt hisobi uchun). */
-  private async doctorRow(sql: Sql, doctorId: number, day: string): Promise<any> {
-    const { rows } = await sql.query(`${DOCTOR_SELECT} AND d.id = $2`, [day, doctorId]);
+  /** Shifokorning ish vaqti ustunlari (rasm baytlarisiz). */
+  private async doctorRow(sql: Sql, doctorId: number): Promise<any> {
+    const { rows } = await sql.query(`SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d WHERE id = $1`, [doctorId]);
     if (!rows[0]) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
     return rows[0];
   }
 
-  /** Kutayotgan navbatlarga taxminiy kirish vaqtini qo'shadi. */
-  private async withEta(sql: Sql, views: TicketView[]): Promise<TicketView[]> {
-    const day = this.today();
-    const cache = new Map<number, ReturnType<typeof timing>>();
+  /** Navbatlarga kun nomini va (bugun bo'lsa) taxminiy kirish vaqtini qo'shadi. */
+  private async withPlan(sql: Sql, views: TicketView[]): Promise<TicketView[]> {
+    const today = this.today();
+    const cache = new Map<number, PlanItem[]>();
     for (const v of views) {
-      if (v.status !== "waiting") continue;
-      let t = cache.get(v.doctorId);
-      if (!t) {
-        t = timing(await this.doctorRow(sql, v.doctorId, day), this.now());
-        cache.set(v.doctorId, t);
+      v.dayLabel = dayLabel(v.day, today);
+      if (v.status !== "waiting" || v.day !== today) continue;
+      let plan = cache.get(v.doctorId);
+      if (!plan) {
+        const doctor = await this.doctorRow(sql, v.doctorId);
+        plan = todayPlan(scheduleOf(doctor), await this.dayRows(sql, v.doctorId, today), this.now(), doctor.on_break).plan;
+        cache.set(v.doctorId, plan);
       }
-      const at = t.startAt(v.ahead);
-      v.etaAt = formatTime(at);
-      v.etaMinutes = Math.max(0, Math.round(at - t.clock.minutes));
+      const p = plan.find((x) => x.id === v.id);
+      if (p) v.etaAt = formatTime(p.est);
     }
     return views;
   }
 
   private notice(ticketRow: any, doctor: any, kind: NoticeKind, ahead: number): Notice {
-    return {
+    const n: Notice = {
       telegramId: Number(ticketRow.telegram_id),
       kind,
       ticketId: ticketRow.id,
@@ -1201,6 +1561,27 @@ export class QueueService {
       room: doctor.room,
       doctorName: doctor.full_name,
       ahead,
+    };
+    if (ticketRow.start_min != null) {
+      n.startAt = formatTime(ticketRow.start_min);
+      n.arriveBy = formatTime(Math.max(0, ticketRow.start_min - ARRIVE_EARLY));
+    }
+    return n;
+  }
+
+  /** "Yozildingiz" xabari (bemor o'zi yozilganda, chatda ham qolsin). */
+  bookedNotice(telegramId: number, t: TicketView): Notice {
+    return {
+      telegramId,
+      kind: "booked",
+      ticketId: t.id,
+      number: t.number,
+      room: t.room,
+      doctorName: t.doctorName,
+      ahead: t.ahead,
+      startAt: t.startAt,
+      arriveBy: t.arriveBy,
+      dayLabel: t.dayLabel,
     };
   }
 }

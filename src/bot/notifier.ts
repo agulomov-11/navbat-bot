@@ -23,6 +23,11 @@ export function starButtons(ticketId: number): InlineKeyboard {
   return keyboard;
 }
 
+/** "Ertaroq keling" xabari ostida: bemor ulgurmasa, eski vaqtiga qaytaradi. */
+export function keepOldButton(ticketId: number, oldStartAt: string): InlineKeyboard {
+  return new InlineKeyboard().text(`Ulgurmayman, ${oldStartAt} da kelaman`, `keep:${ticketId}`);
+}
+
 export class Notifier {
   constructor(
     private readonly api: Api,
@@ -42,7 +47,11 @@ export class Notifier {
 
   async sendNotices(notices: Notice[]): Promise<void> {
     for (const n of notices) {
-      await this.send(n.telegramId, boldFirstLine(noticeText(n)), n.kind === "rate" ? starButtons(n.ticketId) : undefined);
+      let buttons: InlineKeyboard | undefined;
+      if (n.kind === "rate") buttons = starButtons(n.ticketId);
+      else if (n.kind === "earlier") buttons = keepOldButton(n.ticketId, n.oldStartAt ?? "");
+      else buttons = this.openButton();
+      await this.send(n.telegramId, boldFirstLine(noticeText(n)), buttons);
     }
   }
 

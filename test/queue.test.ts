@@ -48,7 +48,7 @@ describe("navbat raqami", () => {
   it("bir vaqtda 50 kishi bossa ham raqamlar takrorlanmaydi", async () => {
     const { q, db, doctorA, patient } = env;
     // 50 kishi bir kunga sig'ishi uchun: bitta bemorga 5 daqiqa
-    await db.query(`UPDATE doctors SET visit_minutes = 5 WHERE id = $1`, [doctorA]);
+    await db.query(`UPDATE services SET minutes = 5`);
     const ids = await Promise.all(Array.from({ length: 50 }, (_, i) => patient(2000 + i)));
     const tickets = await Promise.all(ids.map((id) => q.takeTicket(id, doctorA)));
     const numbers = tickets.map((t) => t.number).sort((a, b) => a - b);
@@ -133,9 +133,6 @@ describe("shifokor", () => {
 
     const r2 = await q.callNext(DOC_A);
     expect(r2.current?.number).toBe(2);
-    // 6-raqam: oldida 3, 4, 5 => 3 kishi qoldi
-    const come = r2.notices.find((n) => n.kind === "come");
-    expect(come).toMatchObject({ telegramId: ps[5], ahead: 3, number: 6 });
 
     const queue = await q.doctorQueue(DOC_A);
     expect(queue.current?.number).toBe(2);
@@ -143,15 +140,22 @@ describe("shifokor", () => {
   });
 
   it("xabarlar takror yuborilmaydi", async () => {
-    const { q, doctorA, patient } = env;
+    const { q, doctorA, patient, clock } = env;
     for (let i = 0; i < 6; i++) await q.takeTicket(await patient(4000 + i), doctorA);
 
+    // Har 20 daqiqada bitta bemor; orada har daqiqalik tekshiruv ishlaydi
     const all = [];
-    for (let i = 0; i < 6; i++) all.push(...(await q.callNext(DOC_A)).notices);
+    for (let i = 0; i < 6; i++) {
+      all.push(...(await q.callNext(DOC_A)).notices);
+      for (let m = 0; m < 20; m += 5) {
+        clock.now = new Date(clock.now.getTime() + 5 * 60_000);
+        all.push(...(await q.tick()));
+      }
+    }
     const byKey = all.map((n) => `${n.number}:${n.kind}`);
     expect(new Set(byKey).size).toBe(byKey.length);
-    // 6-raqam: avval "3 kishi qoldi", keyin "1 kishi qoldi", keyin "hozir kiring"
-    expect(all.filter((n) => n.number === 6).map((n) => n.kind)).toEqual(["come", "ready", "your_turn"]);
+    // 6-raqam: avval "siz keyingisiz", keyin "hozir kiring"
+    expect(all.filter((n) => n.number === 6).map((n) => n.kind)).toEqual(["ready", "your_turn"]);
   });
 
   it("navbat bo'sh bo'lsa, Keyingisi hech kimni chaqirmaydi", async () => {
@@ -449,8 +453,9 @@ describe("yuklama", () => {
     await db.query(
       `INSERT INTO users (telegram_id, full_name, role) SELECT 900000 + g, 'Shifokor ' || g, 'shifokor' FROM generate_series(1, 100) g`,
     );
+    await db.query(`UPDATE services SET minutes = 5`);
     await db.query(
-      `UPDATE doctors d SET visit_minutes = 5, user_id = u.id
+      `UPDATE doctors d SET user_id = u.id
          FROM users u WHERE u.telegram_id = 900000 + (SELECT count(*) FROM doctors x WHERE x.id <= d.id AND x.full_name LIKE 'Shifokor %')
           AND d.full_name LIKE 'Shifokor %'`,
     );
@@ -476,16 +481,18 @@ describe("yuklama", () => {
 
 describe("xabar matnlari", () => {
   it("dizayndagi matnlarga mos", () => {
-    const base = { telegramId: 1, ticketId: 1, number: 24, room: "12", doctorName: "Karimova Dilnoza" };
-    expect(noticeText({ ...base, kind: "come", ahead: 3 })).toBe(
-      "Oldingizda 3 kishi qoldi.\nKlinikaga yetib keling.\nRaqamingiz 24, 12-xona.",
+    const base = { telegramId: 1, ticketId: 1, number: 24, room: "12", doctorName: "Karimova Dilnoza", ahead: 0 };
+    const time = { startAt: "10:40", arriveBy: "10:10", oldStartAt: "11:20", dayLabel: "Ertaga" };
+    expect(noticeText({ ...base, ...time, kind: "booked" })).toBe(
+      "Siz yozildingiz \u2705\nErtaga, soat 10:40. Karimova Dilnoza, 12-xona.\n" +
+        "Klinikaga 10:10 gacha keling: zalda uzoq kutmaysiz.\nQabuldan 1,5 soat oldin eslatib qo\u2018yamiz.",
     );
-    expect(noticeText({ ...base, kind: "ready", ahead: 1 })).toBe(
-      "Oldingizda 1 kishi qoldi.\n12-xona eshigi oldida kuting.",
+    expect(noticeText({ ...base, ...time, kind: "earlier" })).toContain("Yangi vaqt: soat 10:40 (avval 11:20 edi)");
+    expect(noticeText({ ...base, ...time, kind: "later" })).toContain("Shoshilmang: klinikaga 10:10 gacha");
+    expect(noticeText({ ...base, ...time, kind: "remind" })).toBe(
+      "Eslatma: bugun soat 10:40 da qabulingiz bor\nKarimova Dilnoza, 12-xona.\nKlinikaga 10:10 gacha yetib keling.",
     );
-    expect(noticeText({ ...base, kind: "your_turn", ahead: 0 })).toBe(
-      "Navbatingiz keldi, hozir kiring!\nRaqamingiz 24, 12-xona.",
-    );
+    expect(noticeText({ ...base, kind: "your_turn" })).toBe("Navbatingiz keldi, hozir kiring!\n12-xona. Raqamingiz 24.");
   });
 });
 

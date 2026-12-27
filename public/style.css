@@ -353,3 +353,27 @@ button.card:active, .main-tile:active, .tile:active, .chip:active, .btn:active:n
 .time-pair .field { flex: 1; min-width: 0; text-align: center; font-size: 18px; }
 .chips.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
 .chips.week .chip { padding-left: 0; padding-right: 0; text-align: center; }
+
+/* ---- Vaqtga yozilish ---- */
+.num.time { font-size: 17px; min-width: 64px; letter-spacing: -.3px; }
+.hero .big.time { font-size: 96px; letter-spacing: -3px; }
+.book-doc { gap: 12px; }
+.card.service { gap: 12px; text-align: left; }
+.card.service .radio { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid var(--bd); }
+.card.service.on { border-color: var(--ac); box-shadow: 0 0 0 2px var(--ac) inset; }
+.card.service.on .radio { border: 7px solid var(--ac); }
+.chips.days .day-chip { min-width: 74px; justify-content: center; }
+.chip.off, .chip:disabled { opacity: .4; text-decoration: line-through; }
+.time-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.time-grid .time-chip { padding: 12px 0; text-align: center; font-size: 17px; font-weight: 700; border-radius: 14px; }
+.box.moved { background: rgba(255,255,255,.18); display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
+.box .small-print { opacity: .75; font-size: 14px; margin-top: 6px; }
+.now-plan { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 15px; opacity: .95; }
+.now-plan .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.upcoming { flex-direction: column; align-items: stretch; gap: 6px; }
+.up-row { display: flex; justify-content: space-between; }
+.svc-group { flex-direction: column; align-items: stretch; gap: 4px; }
+.svc-row { display: flex; align-items: center; gap: 8px; padding: 10px 0; border: 0; border-top: 1px solid var(--bd);
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.link-btn.left { text-align: left; padding-left: 0; }
+.link-btn.danger { color: var(--red, #d33); }

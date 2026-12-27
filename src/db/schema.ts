@@ -45,7 +45,7 @@ CREATE INDEX IF NOT EXISTS doctors_department_idx ON doctors (department_id);
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS photo BYTEA;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS photo_at TIMESTAMPTZ;
 -- Ish vaqti (kun boshidan daqiqa): 540 = 9:00, 1020 = 17:00, obed 750-810 = 12:30-13:30.
--- work_days: "123456" = dushanbadan shanbagacha. visit_minutes: bitta bemorga taxminan necha daqiqa.
+-- work_days: "123456" = dushanbadan shanbagacha. visit_minutes: eski, endi ishlatilmaydi (xizmatlar vaqti bor).
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS work_start    SMALLINT NOT NULL DEFAULT 540;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS work_end      SMALLINT NOT NULL DEFAULT 1020;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS lunch_start   SMALLINT NOT NULL DEFAULT 750;
@@ -88,6 +88,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_called_per_doctor
   ON tickets (doctor_id, day)
   WHERE status = 'called';
 CREATE INDEX IF NOT EXISTS tickets_queue_idx ON tickets (doctor_id, day, status, number);
+-- Vaqtga yozilish (kun boshidan daqiqa): start_min = bemorga aytilgan qabul vaqti, minutes = qancha davom etadi.
+-- prev_start_min = "ertaroq keling" deyilgandan oldingi vaqt (bemor "ulgurmayman" desa, shunga qaytadi).
+-- no_pull = bemor ertaroq kela olmasligini aytgan, qayta bezovta qilinmaydi.
+-- Qaysi xizmat (plomba, tish olish...) tanlangani SAQLANMAYDI: faqat vaqti.
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS start_min      SMALLINT;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS minutes        SMALLINT;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS prev_start_min SMALLINT;
+ALTER TABLE tickets ADD COLUMN IF NOT EXISTS no_pull        BOOLEAN NOT NULL DEFAULT false;
+UPDATE tickets SET start_min = ((extract(epoch FROM created_at)::bigint + 18000) % 86400 / 60)::int,
+                   minutes = 20
+ WHERE start_min IS NULL;
+CREATE INDEX IF NOT EXISTS tickets_plan_idx ON tickets (doctor_id, day, start_min);
+
+-- Xizmatlar va ularning taxminiy vaqti (yo'nalish bo'yicha). Admin o'zgartiradi.
+-- Bemor yozilayotganda tanlaydi: shunga qarab qabul qancha davom etishi biladi.
+CREATE TABLE IF NOT EXISTS services (
+  id            SERIAL PRIMARY KEY,
+  department_id INT  NOT NULL REFERENCES departments (id) ON DELETE CASCADE,
+  name          TEXT NOT NULL,
+  minutes       SMALLINT NOT NULL CHECK (minutes BETWEEN 5 AND 240),
+  sort          INT  NOT NULL DEFAULT 0,
+  active        BOOLEAN NOT NULL DEFAULT true,
+  UNIQUE (department_id, name)
+);
 CREATE INDEX IF NOT EXISTS tickets_user_idx ON tickets (user_id, day);
 
 -- Shifokorga baho (1-5 yulduz). Soxta baho bo'lmasligi uchun:
@@ -121,6 +145,23 @@ export const DEFAULT_DEPARTMENTS: { section: string; name: string; icon: string;
   { section: "Oftalmologiya", name: "Bolalar oftalmologi", icon: "bola", hint: "Bolalar ko\u2018zi" },
 ];
 
+/**
+ * Boshlang'ich xizmatlar va vaqtlar (taxminiy). Admin keyin shifokorlardan so'rab o'zgartiradi.
+ * Birinchisi har doim "Ko'rik": bemor nima qilishini bilmasa, shuni tanlaydi.
+ */
+export const DEFAULT_SERVICES: Record<string, [string, number][]> = {
+  Terapevt: [["Ko\u2018rik va maslahat", 20], ["Plomba qo\u2018yish", 40], ["Plombani almashtirish", 40], ["Kanal davolash", 60]],
+  Jarroh: [["Ko\u2018rik va maslahat", 15], ["Tish olish", 30], ["Aql tishini olish", 60]],
+  Ortoped: [["Ko\u2018rik va maslahat", 20], ["O\u2018lchov olish", 40], ["Koronka yoki protez qo\u2018yish", 60]],
+  Ortodont: [["Ko\u2018rik va maslahat", 20], ["Breket qo\u2018yish", 90], ["Breketni nazorat qilish", 30]],
+  "Bolalar stomatologi": [["Ko\u2018rik va maslahat", 20], ["Sut tishini davolash", 30], ["Sut tishini olish", 20]],
+  Gigiyenist: [["Ko\u2018rik va maslahat", 15], ["Tish tozalash", 45]],
+  Pediatr: [["Ko\u2018rik", 20], ["Takroriy ko\u2018rik", 15]],
+  Neonatolog: [["Chaqaloq ko\u2018rigi", 30]],
+  Oftalmolog: [["Ko\u2018z tekshiruvi", 20], ["Ko\u2018zoynak tanlash", 30]],
+  "Bolalar oftalmologi": [["Ko\u2018z tekshiruvi", 20]],
+};
+
 /** Avval bot butun poliklinika uchun edi. Shu bo'limlarda shifokor bo'lmasa, o'chiriladi. */
 const OLD_DEPARTMENTS = ["LOR", "Ko\u2018z", "Tish", "Bolalar", "Ayollar", "Yurak", "Asab"];
 
@@ -139,5 +180,18 @@ export async function migrate(db: Db): Promise<void> {
          SET icon = EXCLUDED.icon, hint = EXCLUDED.hint, section = EXCLUDED.section, sort = EXCLUDED.sort`,
       [d.name, d.icon, d.hint, d.section, i + 1],
     );
+  }
+  // Xizmatlari umuman yo'q yo'nalishga boshlang'ich ro'yxat (admin o'chirgan bo'lsa, qayta qo'shilmaydi)
+  const deps = await db.query(
+    `SELECT d.id, d.name FROM departments d WHERE NOT EXISTS (SELECT 1 FROM services s WHERE s.department_id = d.id)`,
+  );
+  for (const dep of deps.rows) {
+    const list = DEFAULT_SERVICES[dep.name] ?? [["Ko\u2018rik", 20]];
+    for (const [i, [name, minutes]] of list.entries()) {
+      await db.query(
+        `INSERT INTO services (department_id, name, minutes, sort) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
+        [dep.id, name, minutes, i],
+      );
+    }
   }
 }

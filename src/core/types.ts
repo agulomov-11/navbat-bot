@@ -44,14 +44,29 @@ export interface Doctor {
   served: number;
   /** Ish vaqti: "09:00" ko'rinishida */
   schedule: ScheduleView;
-  /** Bitta bemorga o'rtacha necha daqiqa (oxirgi qabullardan; tarix kam bo'lsa jadvaldagi raqam) */
-  avgMinutes: number;
   /** Bugun hozir: dam olish kuni / ish boshlanmagan / qabulda / obed / ish tugagan */
   dayState: DayState;
-  /** Hozir navbat olsa, taxminan soat nechada kiradi ("11:20"). Navbat yopiq bo'lsa null */
-  nextAt: string | null;
-  /** Bugungi ish vaqtiga boshqa bemor sig'maydi */
+  /** Eng yaqin bo'sh vaqt (eng qisqa xizmat uchun, 7 kun ichida). Yo'q bo'lsa null */
+  nextFree: { day: string; label: string; time: string } | null;
+  /** Bugun bo'sh vaqt qolmagan */
   full: boolean;
+}
+
+/** Xizmat: "Plomba qo'yish", taxminan 40 daqiqa. */
+export interface Service {
+  id: number;
+  departmentId: number;
+  name: string;
+  minutes: number;
+}
+
+/** Yozilish ekrani uchun: xizmatlar, kunlar va tanlangan kunning bo'sh vaqtlari. */
+export interface BookingOptions {
+  services: Service[];
+  serviceId: number;
+  days: { day: string; short: string; label: string; open: boolean }[];
+  day: string;
+  slots: string[];
 }
 
 export type DayState = "dayoff" | "before" | "open" | "lunch" | "after";
@@ -65,7 +80,6 @@ export interface ScheduleView {
   workDays: string;
   /** Matn ko'rinishida: "Du–Sh" */
   daysText: string;
-  visitMinutes: number;
 }
 
 /** Bemor hali baholamagan qabul: "Qabul qanday o'tdi?" kartasi uchun. */
@@ -100,6 +114,14 @@ export interface Ticket {
   patientName: string;
   patientPhone: string | null;
   status: TicketStatus;
+  /** Qabul kuni "2026-12-24" */
+  day: string;
+  /** Bemorga aytilgan qabul vaqti "10:40" */
+  startAt: string;
+  /** Taxminan necha daqiqa davom etadi */
+  minutes: number;
+  /** Bugun: shifokor hozirgi holatda taxminan qachon qabul qiladi (kechiksa, startAt dan keyin) */
+  etaAt: string | null;
 }
 
 /** Bemor ekrani uchun: navbat + shifokor ma'lumoti + oldida necha kishi. */
@@ -110,10 +132,12 @@ export interface TicketView extends Ticket {
   doctorOnBreak: boolean;
   /** Oldida kutayotganlar soni (xonadagi odam hisobga kirmaydi). */
   ahead: number;
-  /** Taxminan soat nechada kiradi ("10:40"); xonada bo'lsa null */
-  etaAt: string | null;
-  /** Taxminan necha daqiqadan keyin kiradi */
-  etaMinutes: number | null;
+  /** "Bugun", "Ertaga", "Dushanba, 29-dekabr" */
+  dayLabel: string;
+  /** Klinikaga shu vaqtgacha kelsin ("10:10") */
+  arriveBy: string;
+  /** Vaqti ertaroqqa surilgan bo'lsa: eski vaqt (bemor "ulgurmayman" desa, shunga qaytadi) */
+  oldStartAt: string | null;
 }
 
 export interface DoctorQueue {
@@ -121,12 +145,17 @@ export interface DoctorQueue {
   current: Ticket | null;
   waiting: Ticket[];
   noShow: Ticket[];
+  /** Keyingi kunlarga nechta odam yozilgan */
+  upcoming: { day: string; label: string; count: number }[];
 }
 
 /**
  * Botdan chatga yuboriladigan xabar.
- * come    = oldida 2-3 kishi qoldi, klinikaga yetib keling
- * ready   = oldida 0-1 kishi qoldi, eshik oldida kuting
+ * booked  = yozildingiz (kun, vaqt, qachon kelish)
+ * remind  = eslatma: 1 soatdan keyin klinikada bo'ling
+ * earlier = navbatingiz ertaroq keldi (ulgurmasa, eski vaqtini tanlaydi)
+ * later   = shifokor cho'zildi, vaqtingiz surildi, shoshilmang
+ * ready   = siz keyingisiz, eshik oldida kuting
  * your_turn = hozir kiring
  * skipped = kelmadi deb belgilandi
  * returned = navbatga qaytarildi
@@ -135,7 +164,7 @@ export interface DoctorQueue {
  * rate    = qabul tugadi, shifokorni baholang (yulduz tugmalari bilan)
  */
 export type NoticeKind =
-  | "come" | "ready" | "your_turn" | "skipped" | "returned" | "cancelled" | "break" | "resumed" | "rate";
+  | "booked" | "remind" | "earlier" | "later" | "ready" | "your_turn" | "skipped" | "returned" | "cancelled" | "break" | "resumed" | "rate";
 
 export interface Notice {
   telegramId: number;
@@ -145,7 +174,10 @@ export interface Notice {
   room: string;
   doctorName: string;
   ahead: number;
-  /** "come" xabari uchun: taxminan necha daqiqadan keyin va soat nechada */
-  etaMinutes?: number | null;
-  etaAt?: string | null;
+  /** Qabul vaqti "10:40", kuni ("Bugun", "Ertaga"...) va qachon kelish "10:10" */
+  startAt?: string;
+  dayLabel?: string;
+  arriveBy?: string;
+  /** "earlier"/"later" uchun: eski vaqt */
+  oldStartAt?: string;
 }

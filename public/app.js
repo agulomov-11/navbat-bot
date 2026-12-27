@@ -654,14 +654,14 @@ async function screenPatient(s) {
       h("div", { class: "hello" },
         h("div", { class: "grow" },
           h("div", { class: "hello-hi" }, `Assalomu alaykum, ${firstName}!`),
-          h("div", { class: "hello-text" }, "Shifokorga navbat oling, zalda kutmaysiz.")),
+          h("div", { class: "hello-text" }, "Shifokorga vaqtga yoziling: zalda kutmaysiz.")),
         h("span", { class: "hello-ic" }, icon("tish", 34, "#fff"))),
       active.map((t) =>
         h("button", { type: "button", class: "card ticket-banner", onclick: () => go(screenTicket, t.id) },
-          h("div", { class: "num" }, t.number),
+          h("div", { class: "num time" }, t.startAt),
           h("div", { class: "grow" },
-            h("div", { class: "name" }, t.status === "called" ? "Hozir kiring!" : "Sizning navbatingiz"),
-            h("div", { class: "meta" }, `${t.room}-xona, ${t.doctorName}` + (t.status === "waiting" ? ` · oldingizda ${t.ahead} kishi` : ""))),
+            h("div", { class: "name" }, t.status === "called" ? "Hozir kiring!" : `${t.dayLabel}, soat ${t.startAt}`),
+            h("div", { class: "meta" }, `${t.doctorName}, ${t.room}-xona` + (t.status === "waiting" ? ` · ${t.arriveBy} gacha keling` : ""))),
           icon("chevron", 24, "var(--mu)"))),
       toRate.slice(0, 1).map((r) => rateCard(r)),
       h("div", { class: "search" }, icon("search", 26, "var(--mu)"), search),
@@ -705,8 +705,15 @@ async function screenSection(s, sectionName) {
   every(s, 15000, load);
 }
 
-/** Bemor hozir shu shifokorga navbat ola oladimi? (Server baribir o'zi tekshiradi.) */
-const canTake = (d) => Boolean(d.userId) && d.accepting && !d.onBreak && !d.full;
+/** Bemor shu shifokorga yozila oladimi (7 kun ichida bo'sh vaqt bor)? Server baribir o'zi tekshiradi. */
+const canTake = (d) => Boolean(d.userId && d.nextFree);
+
+/** Toshkentda hozir: kun ("2026-12-24") va kun boshidan daqiqa. Toshkent doim UTC+5. */
+function tashkentNow() {
+  const t = new Date(Date.now() + 5 * 3600e3);
+  return { day: t.toISOString().slice(0, 10), min: t.getUTCHours() * 60 + t.getUTCMinutes() };
+}
+const toMin = (hm) => { const [h, m] = String(hm).split(":").map(Number); return h * 60 + m; };
 
 /** Shifokorning bugungi holati: [rang, matn] */
 function doctorStatus(d) {
@@ -716,16 +723,17 @@ function doctorStatus(d) {
   if (d.dayState === "after") return ["grey", "Bugungi qabul tugadi"];
   if (!d.accepting) return ["grey", "Bugun qabul yo‘q"];
   if (d.onBreak) return ["yellow", "Tanaffusda"];
-  if (d.full) return ["grey", "Bugun navbat to‘ldi"];
   if (d.dayState === "lunch") return ["yellow", `Obed, ${s.lunchEnd} gacha`];
+  if (d.full) return ["grey", "Bugun joy qolmadi"];
   if (d.dayState === "before") return ["blue", `Qabul ${s.workStart} da boshlanadi`];
   return ["green", "Qabulda"];
 }
 
-/** Hozir navbat olsa qachon kiradi: qisqa matn */
-function nextText(d, long) {
-  if (d.waiting === 0 && !d.current && d.dayState === "open") return long ? "Navbat yo‘q: hozir olsangiz, darrov kirasiz" : "Navbat yo‘q, darrov kirasiz";
-  return long ? `Hozir navbat olsangiz, taxminan ${d.nextAt} da kirasiz` : `Hozir olsangiz ~${d.nextAt} da`;
+/** "Bo‘sh vaqt: bugun 15:30" */
+function nextText(d) {
+  if (!d.nextFree) return null;
+  const label = d.nextFree.label === "Bugun" || d.nextFree.label === "Ertaga" ? d.nextFree.label.toLowerCase() : d.nextFree.label;
+  return `Bo‘sh vaqt: ${label}, ${d.nextFree.time}`;
 }
 
 /** "09:00–17:00, obed 12:30–13:30" */
@@ -734,7 +742,7 @@ function hoursText(s) {
   return `${s.workStart}–${s.workEnd}, ${lunch}`;
 }
 
-/** Shifokor kartasi (ro'yxatlarda): rasm, ism, yo'nalish, yulduz, holati, kutayotganlar. */
+/** Shifokor kartasi (ro'yxatlarda): rasm, ism, yo'nalish, yulduz, holati, eng yaqin bo'sh vaqt. */
 function doctorCard(d, onclick, showDepartment) {
   const open = canTake(d);
   const [tone, text] = doctorStatus(d);
@@ -745,8 +753,8 @@ function doctorCard(d, onclick, showDepartment) {
       h("div", { class: "name" }, d.fullName),
       h("div", { class: "meta" }, where),
       h("div", { class: "doc-line" }, ratingLine(d), h("span", { class: "pill " + tone }, text)),
-      open && d.nextAt && h("div", { class: "eta-line" }, icon("clock", 16), nextText(d, false))),
-    open && h("div", { class: "count" }, h("b", {}, d.waiting), h("span", {}, "kutmoqda")));
+      open && h("div", { class: "eta-line" }, icon("clock", 16), nextText(d))),
+    icon("chevron", 22, "var(--mu)"));
 }
 
 /** Hamma shifokorlar (pastki menyudagi "Shifokorlar"). */
@@ -792,15 +800,14 @@ function doctorProfile(d) {
     h("div", { class: "card today" },
       icon("list", 26, "var(--ac)"),
       h("div", { class: "grow" },
-        h("div", { class: "name" }, `Bugun navbatda: ${d.waiting} kishi`),
+        h("div", { class: "name" }, `Bugun yozilganlar: ${d.waiting} kishi`),
         h("div", { class: "meta" }, d.current ? `Hozir ichkarida ${d.current}-raqam` : "Hozir xonada hech kim yo‘q"),
-        canTake(d) && d.nextAt && h("div", { class: "eta-line big" }, icon("clock", 18), nextText(d, true)))),
+        canTake(d) && h("div", { class: "eta-line big" }, icon("clock", 18), nextText(d)))),
     h("div", { class: "card today" },
       icon("clock", 26, "var(--ac)"),
       h("div", { class: "grow" },
         h("div", { class: "name" }, `Ish vaqti: ${d.schedule.daysText}`),
-        h("div", { class: "meta" }, hoursText(d.schedule)),
-        h("div", { class: "meta" }, `Bitta bemorga o‘rtacha ~${d.avgMinutes} daqiqa`))),
+        h("div", { class: "meta" }, hoursText(d.schedule)))),
     h("div", { class: "trust" }, icon("shield", 22, "var(--green)"),
       h("span", {}, "Baholarni faqat shu shifokor qabulida bo‘lgan bemorlar qo‘yadi. Har bir bemor bitta baho beradi.")),
   ];
@@ -809,18 +816,23 @@ function doctorProfile(d) {
 /** Shifokor sahifasi: rasm, reyting, qabul qilganlar soni, "Navbat olish". */
 async function screenDoctorInfo(s, doctorId) {
   const load = async () => {
-    const d = (await get("/doctors")).find((x) => x.id === doctorId);
+    const [doctors, mine] = await Promise.all([get("/doctors"), get("/tickets")]);
+    const d = doctors.find((x) => x.id === doctorId);
     if (!d) {
       return view(s, { body: [spacer(), title("Shifokor topilmadi", "Ro‘yxatdan olib tashlangan bo‘lishi mumkin."), spacer()] });
     }
+    // Bu shifokorga allaqachon yozilgan bo'lsa, ikkinchi marta yozdirmaymiz: o'sha yozilishni ko'rsatamiz
+    const booked = mine.find((t) => t.doctorId === d.id && (t.status === "waiting" || t.status === "called"));
     const open = canTake(d);
     view(s, {
       body: doctorProfile(d),
-      foot: [open
-        ? btn("primary", `Navbat olish · ~${d.nextAt} da`, () => takeTicket(d))
-        : btn("", doctorStatus(d)[1], null)],
+      foot: [booked
+        ? btn("primary", `Yozilishingiz: ${booked.dayLabel.toLowerCase()}, ${booked.startAt}`, () => go(screenTicket, booked.id))
+        : open
+          ? btn("primary", "Vaqtga yozilish", () => go(screenBook, d))
+          : btn("", d.userId ? "Bo‘sh vaqt yo‘q" : "Tez orada", null)],
     });
-    if (!open) $("foot").querySelector("button").disabled = true;
+    if (!booked && !open) $("foot").querySelector("button").disabled = true;
   };
   await load();
   every(s, 10000, load);
@@ -838,44 +850,127 @@ async function screenMyTickets(s) {
       active.length
         ? h("div", { class: "list" }, active.map((t) =>
             h("button", { type: "button", class: "card", onclick: () => go(screenTicket, t.id) },
-              h("div", { class: "num" }, t.number),
-              h("div", { class: "grow" }, h("div", { class: "name" }, t.doctorName), h("div", { class: "meta" }, `${t.room}-xona`)),
+              h("div", { class: "num time" }, t.startAt),
+              h("div", { class: "grow" },
+                h("div", { class: "name" }, t.doctorName),
+                h("div", { class: "meta" }, `${t.dayLabel} · ${t.room}-xona`)),
               icon("chevron", 24, "var(--mu)"))))
-        : h("div", { class: "empty" }, icon("ticket", 52, "var(--bd)"), "Hozir navbatingiz yo‘q."),
+        : h("div", { class: "empty" }, icon("ticket", 52, "var(--bd)"), "Hozir yozilishingiz yo‘q."),
       toRate.map((r) => rateCard(r, () => render())),
       spacer(),
     ],
-    foot: active.length ? [] : [btn("primary", "Navbat olish", () => reset(screenPatient))],
+    foot: active.length ? [] : [btn("primary", "Vaqtga yozilish", () => reset(screenPatient))],
   });
 }
 
-/** "10:40" dan 15 daqiqa oldin -> "10:25" */
-function minusMinutes(hm, minutes) {
-  const [h, m] = hm.split(":").map(Number);
-  const total = Math.max(0, h * 60 + m - minutes);
-  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+/**
+ * Vaqtga yozilish: nima qilasiz (xizmat) -> qaysi kun -> qaysi vaqt.
+ * Xizmatga qarab qabul qancha davom etishi bilinadi: band vaqtlar ko'rsatilmaydi.
+ */
+async function screenBook(s, doctor) {
+  const pick = { serviceId: null, day: null, time: null };
+  let o = null;
+
+  const load = async () => {
+    const params = {};
+    if (pick.serviceId) params.serviceId = pick.serviceId;
+    if (pick.day) params.day = pick.day;
+    o = await get(`/doctors/${doctor.id}/booking`, params);
+    pick.serviceId = o.serviceId;
+    pick.day = o.day;
+    if (!o.slots.includes(pick.time)) pick.time = null;
+    paint();
+  };
+
+  const paint = () => {
+    const dayInfo = o.days.find((d) => d.day === pick.day) || o.days[0];
+    const service = o.services.find((x) => x.id === pick.serviceId);
+    const morning = o.slots.filter((t) => toMin(t) < 12 * 60);
+    const afternoon = o.slots.filter((t) => toMin(t) >= 12 * 60);
+    const timeChip = (t) => h("button", {
+      type: "button", class: "chip time-chip" + (t === pick.time ? " on" : ""), "aria-pressed": String(t === pick.time),
+      onclick: () => { pick.time = t; haptic("light"); paint(); },
+    }, t);
+
+    view(s, {
+      body: [
+        h("div", { class: "card book-doc" }, avatar(doctor, 52),
+          h("div", { class: "grow" },
+            h("div", { class: "name" }, doctor.fullName),
+            h("div", { class: "meta" }, `${doctor.departmentName} · ${doctor.room}-xona`))),
+
+        h("div", { class: "section" }, "1. Nima qilasiz?"),
+        h("div", { class: "list services" }, o.services.map((x) =>
+          h("button", {
+            type: "button", class: "card service" + (x.id === pick.serviceId ? " on" : ""), "aria-pressed": String(x.id === pick.serviceId),
+            onclick: () => { pick.serviceId = x.id; haptic("light"); load(); },
+          },
+            h("span", { class: "radio" }),
+            h("div", { class: "grow name" }, x.name),
+            h("span", { class: "pill grey" }, `~${x.minutes} daq`)))),
+        h("div", { class: "note" }, "Bilmasangiz, «Ko‘rik» ni tanlang: shifokor o‘zi aytadi."),
+
+        h("div", { class: "section" }, "2. Qaysi kun?"),
+        h("div", { class: "chips scroll days" }, o.days.map((d) =>
+          h("button", {
+            type: "button", class: "chip day-chip" + (d.day === pick.day ? " on" : "") + (d.open ? "" : " off"),
+            disabled: !d.open, "aria-label": d.label,
+            onclick: () => { pick.day = d.day; pick.time = null; haptic("light"); load(); },
+          }, d.short))),
+
+        h("div", { class: "section" }, `3. Qaysi vaqt? (${dayInfo.label})`),
+        o.slots.length === 0
+          ? h("div", { class: "note" }, "Bu kunga bo‘sh vaqt qolmadi. Boshqa kunni tanlang.")
+          : [
+              morning.length > 0 && h("div", { class: "label" }, "Ertalab"),
+              morning.length > 0 && h("div", { class: "time-grid" }, morning.map(timeChip)),
+              afternoon.length > 0 && h("div", { class: "label" }, "Tushdan keyin"),
+              afternoon.length > 0 && h("div", { class: "time-grid" }, afternoon.map(timeChip)),
+            ],
+        h("div", { class: "trust" }, icon("clock", 22, "var(--ac)"),
+          h("span", {}, `Qabul vaqtidan 30 daqiqa oldin keling: zalda uzoq kutmaysiz. ` +
+            `Vaqtingiz o‘zgarsa, bot darrov xabar beradi.`)),
+      ],
+      foot: [pick.time
+        ? btn("primary", `${dayInfo.short === "Bugun" || dayInfo.short === "Ertaga" ? dayInfo.short : dayInfo.label}, ${pick.time} ga yozilish`,
+            act(() => book(service, dayInfo)))
+        : btn("", "Vaqtni tanlang", null)],
+    });
+    if (!pick.time) $("foot").querySelector("button").disabled = true;
+  };
+
+  const book = async (service, dayInfo) => {
+    const arrive = minusMinutes(pick.time, 30);
+    const ok = await ask(`${doctor.fullName}, ${doctor.room}-xona\n${dayInfo.label}, soat ${pick.time}` +
+      (service ? ` (${service.name}, ~${service.minutes} daq)` : "") + `\nKlinikaga ${arrive} gacha keling.\nYozilasizmi?`);
+    if (!ok) return;
+    try {
+      const ticket = await api("/tickets", { doctorId: doctor.id, serviceId: pick.serviceId, day: pick.day, time: pick.time });
+      haptic("success");
+      nav.stack = [[screenPatient, []], [screenTicket, [ticket.id]]];
+      render();
+    } catch (err) {
+      haptic("error");
+      toast(err.message);
+      await load(); // vaqt band bo'lib qolgan bo'lsa, ro'yxat yangilansin
+    }
+  };
+
+  await load();
 }
 
-async function takeTicket(doctor) {
-  const when = doctor.nextAt ? `\nTaxminan ${doctor.nextAt} da kirasiz.` : "";
-  if (!(await ask(`${doctor.fullName}, ${doctor.room}-xona.${when}\nNavbat olasizmi?`))) return;
-  try {
-    const ticket = await api("/tickets", { doctorId: doctor.id });
-    haptic("success");
-    nav.stack = [[screenPatient, []], [screenTicket, [ticket.id]]];
-    render();
-  } catch (err) {
-    haptic("error");
-    toast(err.message);
-  }
+/** "10:40" dan 30 daqiqa oldin -> "10:10" */
+function minusMinutes(hm, minutes) {
+  const total = Math.max(0, toMin(hm) - minutes);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
 /** Navbat raqami ekrani: ko'k (kutmoqda), sariq (tayyor turing), yashil (hozir kiring), qizil (kelmadi). */
 async function screenTicket(s, ticketId) {
-  const cancelButton = (t) => btn("", "Navbatni bekor qilish", act(async () => {
-    if (!(await ask(`${t.number}-raqamli navbatni bekor qilasizmi?`))) return;
+  const cancelButton = (t) => btn("", "Yozilishni bekor qilish", act(async () => {
+    if (!(await ask(`${t.dayLabel}, soat ${t.startAt} dagi yozilishni bekor qilasizmi?`))) return;
     await api(`/tickets/${t.id}/cancel`, {});
-    toast("Navbat bekor qilindi.");
+    toast("Yozilish bekor qilindi.");
     reset(screenHome);
   }));
 
@@ -895,7 +990,11 @@ async function screenTicket(s, ticketId) {
       });
     }
 
-    const state = t.status === "called" ? "green" : t.status === "no_show" ? "red" : t.ahead <= 1 ? "yellow" : "blue";
+    const now = tashkentNow();
+    const today = t.day === now.day;
+    const eta = toMin(t.etaAt || t.startAt);
+    const state = t.status === "called" ? "green" : t.status === "no_show" ? "red"
+      : today && t.ahead === 0 && eta - now.min <= 15 ? "yellow" : "blue";
     if (s.state && s.state !== state) haptic(state === "red" ? "error" : "success");
     s.state = state;
     const number = h("div", { class: "big" }, t.number);
@@ -929,8 +1028,7 @@ async function screenTicket(s, ticketId) {
         tone: "yellow",
         body: [
           h("div", { class: "hero" }, h("h2", {}, "Tayyor turing!"), number, room,
-            h("div", { class: "msg" }, t.ahead === 1 ? "Oldingizda 1 kishi qoldi." : "Siz keyingisiz.",
-              h("br"), "Eshik oldida kuting.")),
+            h("div", { class: "msg" }, "Siz keyingisiz.", h("br"), "Eshik oldida kuting.")),
           t.doctorOnBreak && h("div", { class: "bottom-msg" }, "Shifokor hozir tanaffusda. Navbatingiz saqlanadi."),
           spacer(),
         ],
@@ -938,31 +1036,47 @@ async function screenTicket(s, ticketId) {
       });
     }
 
-    // ko'k: kutmoqda
+    // ko'k: yozilgan, vaqti kelmagan
+    const late = today && eta - toMin(t.startAt) >= 5;
+    const arrived = today && now.min >= toMin(t.arriveBy);
+    const keepOld = t.oldStartAt && h("div", { class: "box moved" },
+      h("div", { class: "title" }, "Navbatingiz ertaroq keldi!"),
+      h("div", {}, `Avval ${t.oldStartAt} edi. Ulgurmasangiz, eski vaqtingiz qoladi:`),
+      h("button", {
+        type: "button", class: "btn small",
+        onclick: act(async () => {
+          await api(`/tickets/${t.id}/keep`, {});
+          toast(`Eski vaqtingiz qoldi: ${t.oldStartAt}.`);
+          await load();
+        }),
+      }, `Ulgurmayman, ${t.oldStartAt} da kelaman`));
     const shown = Math.min(t.ahead, 7);
-    // Klinikaga qachon kelish kerak: kirishidan ~15 daqiqa oldin
-    const comeText = t.etaMinutes == null ? null
-      : t.etaMinutes <= 20 ? "Klinikaga hozir yo‘l oling."
-      : `Klinikaga ${minusMinutes(t.etaAt, 15)} gacha yetib keling.`;
-    const people = h("div", { class: "people" },
-      Array.from({ length: shown }, () => icon("person", 34, "#fff")),
+    const people = today && t.ahead > 0 && h("div", { class: "people" },
+      Array.from({ length: shown }, () => icon("person", 30, "#fff")),
       t.ahead > shown && h("b", {}, `+${t.ahead - shown}`),
       h("span", { class: "siz" }, "Siz"));
+
     view(s, {
       tone: "blue",
       body: [
-        h("div", { class: "hero" }, h("h2", {}, "Sizning raqamingiz"), number, room,
-          h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`),
-          t.etaAt && h("div", { class: "eta-hero" }, icon("clock", 22, "#fff"), "Taxminan ", h("b", {}, t.etaAt), " da kirasiz")),
+        h("div", { class: "hero" },
+          h("h2", {}, today ? "Qabulingiz" : "Siz yozildingiz"),
+          h("div", { class: "big time" }, t.startAt),
+          h("div", { class: "room" }, today ? `${t.room}-xona` : t.dayLabel),
+          h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}` + (today ? "" : `, ${t.room}-xona`)),
+          today && h("div", { class: "eta-hero" }, icon("clock", 22, "#fff"),
+            late ? ["Shifokor biroz kechikmoqda: taxminan ", h("b", {}, t.etaAt), " da"] : "Shifokor o‘z vaqtida")),
         spacer(),
+        keepOld,
         h("div", { class: "box" },
-          h("div", { class: "title" }, `Oldingizda ${t.ahead} kishi`),
+          h("div", { class: "title" }, arrived ? "Klinikada bo‘ling: vaqtingiz yaqin" : `Klinikaga ${t.arriveBy} gacha keling`),
           people,
-          comeText && h("div", { class: "come" }, comeText),
-          h("div", {}, t.doctorOnBreak
-            ? "Shifokor hozir tanaffusda. Navbatingiz saqlanadi."
-            : "Vaqt taxminiy: oldingilar tez chiqsa, ertaroq chaqirilasiz. Ilovani yopsangiz ham bo‘ladi: " +
-              "navbatingizga ~30 daqiqa qolganda va kirish vaqti kelganda bot xabar beradi.")),
+          today && t.ahead > 0 && h("div", {}, `Oldingizda ${t.ahead} kishi yozilgan.`),
+          h("div", {}, t.doctorOnBreak && today
+            ? "Shifokor hozir tanaffusda. Vaqtingiz saqlanadi."
+            : "Zalda uzoq kutmaysiz. Vaqtingiz o‘zgarsa (ertaroq yoki kechroq), bot darrov xabar beradi. " +
+              "Qabuldan 1,5 soat oldin eslatamiz."),
+          h("div", { class: "small-print" }, `Raqamingiz ${t.number} · qabul ~${t.minutes} daqiqa`)),
       ],
       foot: [cancelButton(t)],
     });
@@ -1112,12 +1226,23 @@ async function screenDoctor(s) {
     }
 
     const c = q.current;
+    const extend = (more) => h("button", {
+      type: "button", class: "btn small",
+      onclick: act(async () => {
+        await api(`/tickets/${c.id}/minutes`, { minutes: c.minutes + more });
+        toast(`Qabul ~${c.minutes + more} daqiqa. Keyingilarga kerak bo‘lsa xabar boradi.`);
+        await load();
+      }),
+    }, `+${more} daq`);
+    const next = q.waiting[0];
     const nowCard = h("div", { class: "now" },
       c
         ? [h("div", { class: "k" }, "Hozir ichkarida"), h("div", { class: "n" }, c.number),
-           h("div", { class: "p" }, c.patientName), h("div", { class: "ph" }, c.patientPhone ? formatPhone(c.patientPhone) : "telefoni yo‘q")]
+           h("div", { class: "p" }, c.patientName), h("div", { class: "ph" }, c.patientPhone ? formatPhone(c.patientPhone) : "telefoni yo‘q"),
+           h("div", { class: "now-plan" }, `Rejada ~${c.minutes} daqiqa. Cho‘zilsa:`, h("div", { class: "btn-row" }, extend(15), extend(30)))]
         : [h("div", { class: "k" }, "Hozir xonada hech kim yo‘q"),
-           h("div", { class: "p", style: "margin-top:8px" }, q.waiting.length ? "«Keyingisi» ni bosing" : "Navbat bo‘sh")]);
+           h("div", { class: "p", style: "margin-top:8px" },
+             next ? `Keyingisi: ${next.startAt} da, ${next.patientName}` : "Bugun boshqa yozilgan yo‘q")]);
 
     const returnButton = (t, cls) => h("button", {
       type: "button", class: "btn small " + cls,
@@ -1144,8 +1269,12 @@ async function screenDoctor(s) {
         d.accepting && d.full && d.dayState === "open" &&
           h("div", { class: "day-note" }, icon("clock", 20), "Bugungi ish vaqtiga navbat to‘ldi: bemorlar yangi navbat ololmaydi (registratura yoza oladi)."),
         h("div", { class: "doc-line" }, ratingLine(d), h("span", { class: "note" }, `· ${d.served} bemor qabul qilgan`)),
-        h("div", { class: "section" }, `Kutmoqda: ${q.waiting.length} kishi`),
-        h("div", { class: "list" }, q.waiting.map((t) => patientRow(t))),
+        h("div", { class: "section" }, `Bugun yozilganlar: ${q.waiting.length} kishi`),
+        q.waiting.length > 0 && h("div", { class: "note" }, "Bemorni bosing: qabul qancha davom etishini o‘zgartirasiz."),
+        h("div", { class: "list" }, q.waiting.map((t) => patientRow(t, null, () => go(screenTicketMinutes, t)))),
+        q.upcoming.length > 0 && h("div", { class: "section" }, "Keyingi kunlar"),
+        q.upcoming.length > 0 && h("div", { class: "card upcoming" },
+          q.upcoming.map((u) => h("div", { class: "up-row" }, h("span", {}, u.label), h("b", {}, `${u.count} kishi`)))),
         otherNoShow.length > 0 && h("div", { class: "section" }, "Kelmadi"),
         otherNoShow.length > 0 && h("div", { class: "list" }, otherNoShow.map((t) => patientRow(t, returnButton(t, "primary")))),
         h("button", {
@@ -1215,12 +1344,10 @@ function screenSchedule(s, doctor, path) {
   const lunchEnd = time(hasLunch ? sc.lunchEnd : "13:30", "Obed tugashi");
   let lunch = hasLunch;
   let days = new Set(sc.workDays);
-  let minutes = sc.visitMinutes;
 
   const pair = (a, b) => h("div", { class: "time-pair" }, a, h("span", {}, "—"), b);
   const lunchBox = h("div", {});
   const dayChips = h("div", { class: "chips week" });
-  const minuteChips = h("div", { class: "chips" });
   const paint = () => {
     lunchBox.replaceChildren(...(lunch ? [pair(lunchStart, lunchEnd)] : []),
       h("button", { type: "button", class: "link-btn", onclick: () => { lunch = !lunch; paint(); } },
@@ -1229,11 +1356,6 @@ function screenSchedule(s, doctor, path) {
       type: "button", class: "chip" + (days.has(n) ? " on" : ""), "aria-pressed": String(days.has(n)),
       onclick: () => { days.has(n) ? days.delete(n) : days.add(n); paint(); },
     }, name)));
-    const options = [...new Set([10, 15, 20, 30, 45, 60, minutes])].sort((a, b) => a - b);
-    minuteChips.replaceChildren(...options.map((m) => h("button", {
-      type: "button", class: "chip" + (m === minutes ? " on" : ""),
-      onclick: () => { minutes = m; paint(); },
-    }, `${m} daq`)));
   };
   paint();
 
@@ -1244,17 +1366,15 @@ function screenSchedule(s, doctor, path) {
       h("div", { class: "label" }, "Ish vaqti"), pair(workStart, workEnd),
       h("div", { class: "label" }, "Obed"), lunchBox,
       h("div", { class: "label" }, "Ish kunlari"), dayChips,
-      h("div", { class: "label" }, "Bitta bemorga taxminan"), minuteChips,
       h("div", { class: "note" },
-        "Bemorlar shu vaqtlar bo‘yicha “taxminan soat nechada kiraman” ni ko‘radi. " +
-        "5 ta qabuldan keyin ilova haqiqiy o‘rtacha vaqtni o‘zi hisoblaydi" +
-        (doctor.avgMinutes !== sc.visitMinutes ? ` (hozir ~${doctor.avgMinutes} daqiqa).` : ".")),
+        "Bemorlar faqat shu vaqt ichidagi bo‘sh vaqtlarga yoziladi. " +
+        "Har bir ish (plomba, tish olish...) qancha davom etishini admin «Xizmatlar va vaqtlar» bo‘limida belgilaydi."),
     ],
     foot: [btn("green", "Saqlash", act(async () => {
       await api(path, {
         workStart: workStart.value, workEnd: workEnd.value,
         lunchStart: lunch ? lunchStart.value : "", lunchEnd: lunch ? lunchEnd.value : "",
-        workDays: [...days].join(""), visitMinutes: minutes,
+        workDays: [...days].join(""),
       });
       haptic("success");
       toast("Ish vaqti saqlandi.");
@@ -1263,14 +1383,47 @@ function screenSchedule(s, doctor, path) {
   });
 }
 
-/** Navbatdagi bemor qatori: raqam + ism (+ tugma). */
-function patientRow(t, button) {
-  return h("div", { class: "card" },
-    h("div", { class: "num" }, t.number),
+/** Yozilgan bemor qatori: vaqt + ism + qancha davom etishi (+ tugma). onclick bo'lsa, qator bosiladi. */
+function patientRow(t, button, onclick) {
+  const late = t.etaAt && toMin(t.etaAt) - toMin(t.startAt) >= 5;
+  const meta = [`~${t.minutes} daq`, `${t.number}-raqam`];
+  if (late) meta.push(`taxminan ${t.etaAt} da`);
+  if (!t.userId) meta.push(t.patientPhone ? "registraturadan" : "telefoni yo‘q, ismi bilan chaqiring");
+  return h(onclick ? "button" : "div", { type: onclick ? "button" : undefined, class: "card", onclick },
+    h("div", { class: "num time" }, t.startAt),
     h("div", { class: "grow" },
       h("div", { class: "name" }, t.patientName),
-      !t.userId && h("div", { class: "meta" }, t.patientPhone ? "registraturadan yozilgan" : "telefoni yo‘q, ismi bilan chaqiring")),
-    button);
+      h("div", { class: "meta" }, meta.join(" · "))),
+    button,
+    onclick && icon("chevron", 22, "var(--mu)"));
+}
+
+/** Shifokor: bu bemorning qabuli qancha davom etadi? Keyingilarning vaqti shunga qarab suriladi. */
+function screenTicketMinutes(s, t) {
+  let minutes = t.minutes;
+  const chips = h("div", { class: "chips" });
+  const paint = () => chips.replaceChildren(...[...new Set([15, 20, 30, 40, 45, 60, 90, 120, 180, t.minutes])].sort((a, b) => a - b)
+    .map((m) => h("button", {
+      type: "button", class: "chip" + (m === minutes ? " on" : ""), "aria-pressed": String(m === minutes),
+      onclick: () => { minutes = m; paint(); },
+    }, m < 60 || m % 60 ? `${m} daq` : `${m / 60} soat`)));
+  paint();
+  view(s, {
+    sub: "shifokor",
+    body: [
+      title("Qabul qancha davom etadi?", `${t.startAt} · ${t.patientName}`),
+      chips,
+      h("div", { class: "note" },
+        "Masalan, bemor «plomba» deb yozilgan, lekin kanal davolash kerak bo‘lsa: 1 soat tanlang. " +
+        "Keyingi bemorlarning vaqti shunga qarab suriladi va ularga bot xabar beradi."),
+    ],
+    foot: [btn("green", "Saqlash", act(async () => {
+      await api(`/tickets/${t.id}/minutes`, { minutes });
+      haptic("success");
+      toast("Saqlandi.");
+      back();
+    }))],
+  });
 }
 
 // ---------------------------------------------------------------- REGISTRATURA
@@ -1344,10 +1497,13 @@ async function screenRegDoctor(s, doctorId) {
 }
 
 /** Navbat yozish formasi (ekranlar orasida saqlanadi). */
-const draft = { doctor: null, name: "", phone: "" };
+const draft = { doctor: null, name: "", phone: "", serviceId: null };
 
-function screenWrite(s) {
+async function screenWrite(s) {
   const d = draft.doctor;
+  const options = d ? await get(`/doctors/${d.id}/booking`, draft.serviceId ? { serviceId: draft.serviceId } : {}) : null;
+  if (options) draft.serviceId = options.serviceId;
+  const todaySlots = options && options.day === options.days[0].day ? options.slots : [];
   const name = h("input", { class: "field", value: draft.name, "aria-label": "Ism va familiya", oninput: (e) => { draft.name = e.target.value; } });
   const phone = h("input", {
     class: "field", type: "tel", inputmode: "tel", value: draft.phone, "aria-label": "Telefon",
@@ -1360,15 +1516,23 @@ function screenWrite(s) {
       h("button", { type: "button", class: "card", onclick: () => go(screenPickDoctor) },
         h("div", { class: "grow" },
           h("div", { class: "name" }, d ? `${d.departmentName}, ${d.fullName}` : "Shifokorni tanlang"),
-          d && h("div", { class: "meta" }, `${d.room}-xona, ${d.waiting} kishi kutmoqda`)),
+          d && h("div", { class: "meta" }, `${d.room}-xona, bugun ${d.waiting} kishi yozilgan`)),
         icon("chevron", 24, "var(--mu)")),
+      options && h("div", { class: "label" }, "Nima qilinadi?"),
+      options && h("div", { class: "chips" }, options.services.map((x) => h("button", {
+        type: "button", class: "chip" + (x.id === draft.serviceId ? " on" : ""),
+        onclick: () => { draft.serviceId = x.id; render(); },
+      }, `${x.name} · ${x.minutes} daq`))),
+      options && h("div", { class: "note" }, todaySlots.length
+        ? `Bugungi eng yaqin bo‘sh vaqt: ${todaySlots[0]}.`
+        : "Bugun bo‘sh vaqt qolmagan: bemor oxiriga yoziladi."),
       h("div", { class: "label" }, "Ism va familiya"), name,
       h("div", { class: "label" }, "Telefon (bo‘lmasa, bo‘sh qoldiring)"), phone,
     ],
     foot: [
       btn("primary", "Raqam berish", act(async () => {
         if (!draft.doctor) throw new Error("Shifokorni tanlang.");
-        const t = await api("/walkin", { doctorId: draft.doctor.id, fullName: draft.name, phone: draft.phone });
+        const t = await api("/walkin", { doctorId: draft.doctor.id, fullName: draft.name, phone: draft.phone, serviceId: draft.serviceId });
         draft.name = "";
         draft.phone = "";
         haptic("success");
@@ -1385,7 +1549,7 @@ async function screenPickDoctor(s) {
     sub: roleSub(),
     body: [
       title("Shifokorni tanlang"),
-      h("div", { class: "list" }, doctors.map((d) => doctorCard(d, () => { draft.doctor = d; back(); }, true))),
+      h("div", { class: "list" }, doctors.map((d) => doctorCard(d, () => { draft.doctor = d; draft.serviceId = null; back(); }, true))),
     ],
   });
 }
@@ -1398,11 +1562,11 @@ function screenWritten(s, t) {
     body: [
       h("div", { class: "hero" },
         h("h2", { style: "font-family:var(--font);font-size:32px" }, t.patientName),
-        h("div", { class: "big" }, t.number),
-        h("div", { class: "room" }, `${t.room}-xona`),
-        h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`, h("br"), `Oldida ${t.ahead} kishi bor`)),
+        h("div", { class: "big time" }, t.startAt),
+        h("div", { class: "room" }, `${t.room}-xona · ${t.number}-raqam`),
+        h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`, h("br"), `Oldida ${t.ahead} kishi yozilgan`)),
       spacer(),
-      h("div", { class: "bottom-msg" }, h("b", {}, "Raqam va xonani qog‘ozga yozib bering.")),
+      h("div", { class: "bottom-msg" }, h("b", {}, "Vaqt, xona va raqamni qog‘ozga yozib bering.")),
     ],
     foot: [btn("", "Yana navbat yozish", () => replace(screenWrite))],
   });
@@ -1443,6 +1607,7 @@ async function screenAdmin(s) {
               h("button", { type: "button", class: "btn small green", onclick: decide(r, "approve") }, "Tasdiqlash"),
               h("button", { type: "button", class: "btn small red", onclick: decide(r, "reject") }, "Rad etish")))),
         btn("primary", "Shifokor qo‘shish", () => go(screenAddDoctor)),
+        btn("", "Xizmatlar va vaqtlar", () => go(screenServices)),
         !me.doctor && h("button", { type: "button", class: "link-btn", onclick: () => go(screenDoctorSignup) },
           "Men ham qabul qilaman"),
         h("div", { class: "list" }, doctors.map((d) =>
@@ -1459,6 +1624,63 @@ async function screenAdmin(s) {
   };
   await load();
   every(s, 15000, load);
+}
+
+/** Admin: har yo'nalishda nima qilinadi va taxminan qancha vaqt oladi. */
+async function screenServices(s) {
+  const [deps, services] = await Promise.all([departments(), get("/services")]);
+  view(s, {
+    sub: "admin",
+    body: [
+      title("Xizmatlar va vaqtlar",
+        "Bemor yozilayotganda ishni tanlaydi: shunga qarab qabul qancha davom etishi va keyingi bemor qachon yozilishi bilinadi."),
+      ...groupBySection(deps).flatMap((group) => [
+        h("div", { class: "section" }, group.name),
+        ...group.deps.map((dep) => h("div", { class: "card svc-group" },
+          h("div", { class: "name" }, dep.name),
+          services.filter((x) => x.departmentId === dep.id).map((x) =>
+            h("button", { type: "button", class: "svc-row", onclick: () => go(screenServiceEdit, dep, x) },
+              h("span", { class: "grow" }, x.name), h("b", {}, `${x.minutes} daq`), icon("chevron", 18, "var(--mu)"))),
+          h("button", { type: "button", class: "link-btn left", onclick: () => go(screenServiceEdit, dep, null) }, "+ Xizmat qo‘shish"))),
+      ]),
+    ],
+  });
+}
+
+function screenServiceEdit(s, dep, svc) {
+  let minutes = svc ? svc.minutes : 30;
+  const name = h("input", { class: "field", value: svc ? svc.name : "", placeholder: "Masalan: Plomba qo‘yish", "aria-label": "Xizmat nomi" });
+  const chips = h("div", { class: "chips" });
+  const paint = () => chips.replaceChildren(...[...new Set([10, 15, 20, 30, 40, 45, 60, 90, 120, 180, minutes])].sort((a, b) => a - b)
+    .map((m) => h("button", {
+      type: "button", class: "chip" + (m === minutes ? " on" : ""), "aria-pressed": String(m === minutes),
+      onclick: () => { minutes = m; paint(); },
+    }, m < 60 || m % 60 ? `${m} daq` : `${m / 60} soat`)));
+  paint();
+  view(s, {
+    sub: "admin",
+    body: [
+      title(svc ? "Xizmatni o‘zgartirish" : "Yangi xizmat", dep.name),
+      h("div", { class: "label" }, "Nomi"), name,
+      h("div", { class: "label" }, "Taxminan qancha vaqt oladi?"), chips,
+      h("div", { class: "note" }, "Shifokordan so‘rab yozing. Aniq bo‘lmasa, biroz ko‘proq qo‘ying: bemor kutgandan ko‘ra shifokor 5 daqiqa dam olgani yaxshi."),
+      svc && h("button", {
+        type: "button", class: "link-btn danger",
+        onclick: act(async () => {
+          if (!(await ask(`«${svc.name}» ro‘yxatdan olib tashlansinmi?`))) return;
+          await api(`/admin/services/${svc.id}/remove`, {});
+          toast("Olib tashlandi.");
+          back();
+        }),
+      }, "Ro‘yxatdan olib tashlash"),
+    ],
+    foot: [btn("green", "Saqlash", act(async () => {
+      await api("/admin/services", { id: svc ? svc.id : undefined, departmentId: dep.id, name: name.value, minutes });
+      haptic("success");
+      toast("Saqlandi.");
+      back();
+    }))],
+  });
 }
 
 async function screenAdminDoctor(s, doctorId) {

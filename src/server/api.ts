@@ -83,6 +83,12 @@ export function createApp(opts: {
     });
   };
   const id = (req: Request) => Number(req.params.id);
+  /** Yozilishda tanlangan xizmat, kun va vaqt */
+  const booking = (b: any) => ({
+    serviceId: b.serviceId ? Number(b.serviceId) : undefined,
+    day: b.day ? String(b.day) : undefined,
+    time: b.time ? String(b.time) : undefined,
+  });
 
   // ---------- umumiy ----------
   route("get", "/me", async (tg) => {
@@ -102,13 +108,26 @@ export function createApp(opts: {
 
   // ---------- bemor ----------
   route("get", "/tickets", (tg) => q.myTickets(tg));
-  route("post", "/tickets", (tg, b) => q.takeTicket(tg, Number(b.doctorId)));
+  route("get", "/services", (_tg, b) => q.listServices(b.departmentId ? Number(b.departmentId) : undefined));
+  route("get", "/doctors/:id/booking", (_tg, b, req) =>
+    q.bookingOptions(id(req), {
+      serviceId: b.serviceId ? Number(b.serviceId) : undefined,
+      day: b.day ? String(b.day) : undefined,
+    }),
+  );
+  route("post", "/tickets", async (tg, b) => {
+    const t = await q.takeTicket(tg, Number(b.doctorId), booking(b));
+    send([q.bookedNotice(tg, t)]);
+    return t;
+  });
+  route("post", "/tickets/:id/keep", (tg, _b, req) => q.keepOldTime(tg, id(req)));
+  route("post", "/tickets/:id/minutes", async (tg, b, req) => send(await q.setTicketMinutes(tg, id(req), Number(b.minutes))));
   route("post", "/tickets/:id/cancel", async (tg, _b, req) => send(await q.cancelTicket(tg, id(req))));
   route("post", "/tickets/:id/rate", (tg, b, req) => q.rateVisit(tg, id(req), Number(b.stars)));
 
   // ---------- registratura ----------
   route("post", "/walkin", (tg, b) =>
-    q.takeTicketForWalkIn(tg, Number(b.doctorId), { fullName: b.fullName, phone: b.phone }),
+    q.takeTicketForWalkIn(tg, Number(b.doctorId), { fullName: b.fullName, phone: b.phone, ...booking(b) }),
   );
   route("get", "/queue", (tg, b) => q.doctorQueue(tg, b.doctorId ? Number(b.doctorId) : undefined));
   route("post", "/tickets/:id/return", async (tg, _b, req) => send(await q.returnTicket(tg, id(req))));
@@ -155,6 +174,15 @@ export function createApp(opts: {
   route("post", "/admin/doctors/:id/remove", (tg, _b, req) => q.removeDoctor(tg, id(req)));
   route("post", "/admin/doctors/:id/photo", async (tg, b, req) => ({ doctor: await q.setDoctorPhoto(tg, b.photo, id(req)) }));
   route("get", "/admin/staff", (tg) => q.listStaff(tg));
+  route("post", "/admin/services", (tg, b) =>
+    q.saveService(tg, {
+      id: b.id ? Number(b.id) : undefined,
+      departmentId: Number(b.departmentId),
+      name: String(b.name ?? ""),
+      minutes: Number(b.minutes),
+    }),
+  );
+  route("post", "/admin/services/:id/remove", (tg, _b, req) => q.removeService(tg, id(req)));
   route("post", "/admin/find-user", (tg, b) => q.findUserByPhone(tg, String(b.phone ?? "")));
   route("post", "/admin/role", (tg, b) =>
     q.setRole(tg, {

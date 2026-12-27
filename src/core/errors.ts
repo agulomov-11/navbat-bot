@@ -10,7 +10,8 @@ export type ErrorCode =
   | "DOCTOR_NOT_ACCEPTING"
   | "DOCTOR_NOT_LINKED" // shifokorning Telegrami hali ulanmagan
   | "DOCTOR_CLOSED" // dam olish kuni yoki bugungi ish tugagan
-  | "DAY_FULL" // bugungi ish vaqtiga boshqa bemor sig'maydi
+  | "DAY_FULL" // bu kunga boshqa bemor sig'maydi
+  | "SLOT_TAKEN" // tanlangan vaqtni boshqa odam olib qo'ydi
   | "NOTHING_TO_DO";
 
 export class AppError extends Error {

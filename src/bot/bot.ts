@@ -83,6 +83,21 @@ export function setupBot(
     }
   });
 
+  // "Navbatingiz ertaroq keldi" xabarida bemor "Ulgurmayman" bosdi
+  bot.callbackQuery(/^keep:(\d+)$/, async (ctx) => {
+    try {
+      const t = await q.keepOldTime(ctx.from.id, Number(ctx.match[1]));
+      await ctx.editMessageText(
+        `<b>Yaxshi, eski vaqtingiz qoldi: soat ${t.startAt}.</b>\nKlinikaga ${t.arriveBy} gacha keling. ${escapeHtml(t.doctorName)}, ${escapeHtml(t.room)}-xona.`,
+        { parse_mode: "HTML", reply_markup: notifier.openButton() },
+      );
+      await ctx.answerCallbackQuery({ text: "Eski vaqtingiz saqlandi." });
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Xatolik yuz berdi.";
+      await ctx.answerCallbackQuery({ text: message, show_alert: true });
+    }
+  });
+
   // Boshqa har qanday xabarga: ilovani ochish tugmasi
   bot.on("message", async (ctx) => {
     const open = notifier.openButton("Ilovani ochish");

@@ -53,7 +53,7 @@ async function main() {
   await syncMenu();
   const timer = setInterval(syncMenu, 15_000);
 
-  // 6) Har daqiqa: navbatiga ~30 daqiqa qolgan bemorlarga "yetib keling" xabari
+  // 6) Har daqiqa: jadvalni moslash va xabarlar (eslatma, "ertaroq keldi", "surildi", "siz keyingisiz")
   const ticker = setInterval(async () => {
     try {
       await notifier.sendNotices(await q.tick());
