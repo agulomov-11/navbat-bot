@@ -5,7 +5,12 @@ set -euo pipefail
 
 APP_DIR=/opt/navbat-bot
 
-git -C "$APP_DIR" pull -q --ff-only
+# Avval yangi kodni olamiz, keyin skriptning YANGI nusxasini qaytadan ishga tushiramiz
+# (aks holda bash yarim eski, yarim yangi skriptni bajarib qo'yishi mumkin).
+if [ "${1:-}" != "--pulled" ]; then
+    git -C "$APP_DIR" pull -q --ff-only
+    exec bash "$APP_DIR/deploy/update.sh" --pulled
+fi
 cd "$APP_DIR"
 npm ci --omit=dev --no-fund --no-audit --loglevel=error
 chown -R root:root "$APP_DIR"
