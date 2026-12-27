@@ -30,18 +30,33 @@ Bot: **@bemorlar_navbati_bot**
 
 | Rol | Imkoniyati |
 |---|---|
-| **Bemor** | bo'lim va shifokor tanlaydi, raqam oladi, oldida necha kishi borligini ko'radi, bekor qiladi |
-| **Shifokor** | o'zi ro'yxatdan o'tadi (bo'lim + xona), o'z navbatini ko'radi: «Keyingisi», «Kelmadi», «Tanaffus» |
+| **Bemor** | bo'limni tanlaydi (Stomatologiya, Pediatriya...), ichida shifokorlarni rasmi, yulduzi va bugungi navbati bilan ko'radi, raqam oladi, qabuldan keyin baho beradi |
+| **Shifokor** | o'zi ro'yxatdan o'tadi (rasm + bo'lim + xona), o'z navbatini ko'radi: «Keyingisi», «Kelmadi», «Tanaffus»; «Profilim»da bemorlar ko'radigan sahifasi va rasmni almashtirish |
 | **Registratura** | telefoni yo'q odamga navbat yozadi, hamma navbatlarni ko'radi, bekor qiladi, «kelmadi»ni qaytaradi |
 | **Admin** | shifokor arizasini tasdiqlaydi, shifokor qo'shadi, rol beradi |
 
-Bot xabarlari: oldida **3 kishi** qolganda, **1 kishi** qolganda va **navbati kelganda**.
+Bot xabarlari: oldida **3 kishi** qolganda, **1 kishi** qolganda, **navbati kelganda** va qabul tugagach
+**«Shifokorni baholang»** (1–5 yulduz tugmalari).
 Faqat ism va telefon saqlanadi, kasallik yoki tashxis saqlanmaydi.
+
+### Yulduzlar (baho) qanday ishlaydi
+
+- Baho faqat **haqiqiy qabuldan keyin**: shifokor «Keyingisi»ni bosib, bemorning qabuli tugagach beriladi.
+  Navbat olmagan yoki hali kutayotgan odam baho bera olmaydi (server tekshiradi).
+- **Bitta bemor bitta shifokorga bitta baho**. Qayta kelib baholasa, eski bahosi almashadi, qo'shilmaydi.
+- Shifokor o'ziga baho bera olmaydi; qabuldan 7 kun o'tgach baho berib bo'lmaydi.
+- Shifokor sahifasida: o'rtacha reyting, nechta bemor qabul qilgani va nechta kishi baholagani.
+
+### Shifokor rasmi
+
+Telefon rasmni o'zi 512×512 ga kichraytirib yuboradi (~60 KB). Server faqat JPEG ni qabul qiladi va
+rasm ichidagi qo'shimcha ma'lumotlarni (EXIF: GPS joylashuv, telefon modeli) olib tashlaydi.
+Rasm bazada saqlanadi (`doctors.photo`), shuning uchun zaxira nusxaga ham kiradi.
 
 ## Shifokor qanday qo'shiladi
 
 1. Shifokor botga kiradi → **«Men shifokorman»** tugmasi (yoki `/shifokor`).
-2. Ism, **bo'lim (yo'nalish)** va **xona raqamini** yozadi → «Arizani yuborish».
+2. **Rasmini yuklaydi**, ism, **bo'lim (yo'nalish)** va **xona raqamini** yozadi → «Arizani yuborish».
 3. Adminga chatda xabar keladi: **✅ Tasdiqlash / ❌ Rad etish**.
 4. Tasdiqlansa, shifokorga xabar boradi va ilovada uning navbat ekrani ochiladi.
 

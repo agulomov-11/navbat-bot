@@ -21,10 +21,34 @@ export function createApp(opts: {
   const { q, notifier, botToken } = opts;
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({ limit: "20kb" }));
+  // Oddiy so'rovlar kichik. Faqat rasm yuklanadigan yo'llarga kattaroq ruxsat.
+  const smallJson = express.json({ limit: "20kb" });
+  const photoJson = express.json({ limit: "500kb" });
+  const PHOTO_PATHS = /^\/api\/(doctor\/photo|doctor\/request|admin\/doctors\/\d+\/photo)$/;
+  app.use((req, res, next) => (PHOTO_PATHS.test(req.path) ? photoJson : smallJson)(req, res, next));
 
   // Tunnel ishlayaptimi, tekshirish uchun
   app.get("/health", (_req, res) => res.json({ service: "poliklinika", ok: true }));
+
+  // Shifokor rasmi. <img> sarlavha yubora olmaydi, shuning uchun bu yo'l ochiq.
+  // ?v= rasm almashganda o'zgaradi, shuning uchun telefon uni uzoq saqlasa bo'ladi.
+  app.get("/photo/:id", async (req, res, next) => {
+    try {
+      const photo = await q.doctorPhoto(Number(req.params.id));
+      if (!photo) {
+        res.status(404).end();
+        return;
+      }
+      res.set({
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.send(photo);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // Mini app fayllari. no-cache: yangilangan kod telefonda darrov ko'rinadi.
   app.use(express.static(opts.publicDir, { setHeaders: (res) => res.setHeader("Cache-Control", "no-cache") }));
@@ -69,6 +93,7 @@ export function createApp(opts: {
       doctor: await q.myDoctorProfile(tg),
       request: await q.myDoctorRequest(tg),
       tickets: await q.myTickets(tg),
+      rate: await q.pendingRatings(tg),
     };
   });
   route("post", "/register", (tg, b) => q.register(tg, { fullName: b.fullName, phone: b.phone }));
@@ -79,6 +104,7 @@ export function createApp(opts: {
   route("get", "/tickets", (tg) => q.myTickets(tg));
   route("post", "/tickets", (tg, b) => q.takeTicket(tg, Number(b.doctorId)));
   route("post", "/tickets/:id/cancel", async (tg, _b, req) => send(await q.cancelTicket(tg, id(req))));
+  route("post", "/tickets/:id/rate", (tg, b, req) => q.rateVisit(tg, id(req), Number(b.stars)));
 
   // ---------- registratura ----------
   route("post", "/walkin", (tg, b) =>
@@ -101,10 +127,15 @@ export function createApp(opts: {
   route("post", "/doctor/break", async (tg, b) => send(await q.setBreak(tg, Boolean(b.onBreak))));
   route("post", "/doctor/accepting", (tg, b) => q.setAccepting(tg, Number(b.doctorId), Boolean(b.accepting)));
   route("post", "/doctor/request", async (tg, b) => {
-    const r = await q.requestDoctor(tg, { departmentId: Number(b.departmentId), room: String(b.room ?? "") });
+    const r = await q.requestDoctor(tg, {
+      departmentId: Number(b.departmentId),
+      room: String(b.room ?? ""),
+      photo: b.photo ? String(b.photo) : undefined,
+    });
     if (!r.approved) void notifyAdminsAboutRequest(q, notifier, r.request);
     return r;
   });
+  route("post", "/doctor/photo", async (tg, b) => ({ doctor: await q.setDoctorPhoto(tg, b.photo) }));
 
   // ---------- admin ----------
   route("get", "/admin/requests", (tg) => q.listDoctorRequests(tg));
@@ -120,6 +151,7 @@ export function createApp(opts: {
     q.addDoctor(tg, { fullName: b.fullName, departmentId: Number(b.departmentId), room: String(b.room ?? "") }),
   );
   route("post", "/admin/doctors/:id/remove", (tg, _b, req) => q.removeDoctor(tg, id(req)));
+  route("post", "/admin/doctors/:id/photo", async (tg, b, req) => ({ doctor: await q.setDoctorPhoto(tg, b.photo, id(req)) }));
   route("get", "/admin/staff", (tg) => q.listStaff(tg));
   route("post", "/admin/find-user", (tg, b) => q.findUserByPhone(tg, String(b.phone ?? "")));
   route("post", "/admin/role", (tg, b) =>
@@ -136,6 +168,10 @@ export function createApp(opts: {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     if (err instanceof AppError) {
       res.status(400).json({ error: err.code, message: err.message });
+      return;
+    }
+    if ((err as { type?: string })?.type === "entity.too.large") {
+      res.status(413).json({ error: "TOO_LARGE", message: "Rasm juda katta. Boshqa rasm tanlang." });
       return;
     }
     console.error("Server xatosi:", err);

@@ -41,6 +41,9 @@ CREATE TABLE IF NOT EXISTS doctors (
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS doctors_department_idx ON doctors (department_id);
+-- Shifokor rasmi (JPEG, kichraytirilgan, GPS kabi ma'lumotlarsiz). photo_at = rasm yangilangan vaqt.
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS photo BYTEA;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS photo_at TIMESTAMPTZ;
 
 -- Har shifokorda har kuni raqam 1 dan boshlanadi. Shu jadval oxirgi berilgan raqamni saqlaydi.
 CREATE TABLE IF NOT EXISTS daily_counters (
@@ -78,6 +81,18 @@ CREATE UNIQUE INDEX IF NOT EXISTS tickets_one_called_per_doctor
   WHERE status = 'called';
 CREATE INDEX IF NOT EXISTS tickets_queue_idx ON tickets (doctor_id, day, status, number);
 CREATE INDEX IF NOT EXISTS tickets_user_idx ON tickets (user_id, day);
+
+-- Shifokorga baho (1-5 yulduz). Soxta baho bo'lmasligi uchun:
+--   * faqat shu shifokorda qabulda bo'lgan (navbati "done") bemor baho beradi;
+--   * bitta bemor bitta shifokorga BITTA baho beradi (qayta kelsa, bahosini yangilaydi).
+CREATE TABLE IF NOT EXISTS ratings (
+  doctor_id  INT NOT NULL REFERENCES doctors (id) ON DELETE CASCADE,
+  user_id    INT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+  ticket_id  INT NOT NULL REFERENCES tickets (id) ON DELETE CASCADE, -- qaysi qabuldan keyin
+  stars      SMALLINT NOT NULL CHECK (stars BETWEEN 1 AND 5),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (doctor_id, user_id)
+);
 `;
 
 /**

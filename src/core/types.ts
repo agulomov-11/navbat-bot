@@ -34,6 +34,23 @@ export interface Doctor {
   waiting: number;
   /** Hozir xonada turgan bemorning raqami */
   current: number | null;
+  /** Rasm manzili ("/photo/5?v=..."), rasm bo'lmasa null */
+  photoUrl: string | null;
+  /** O'rtacha baho (masalan 4.8), hali baho bo'lmasa null */
+  rating: number | null;
+  /** Nechta bemor baho bergan */
+  ratingCount: number;
+  /** Jami nechta bemorni qabul qilgan (navbati "done") */
+  served: number;
+}
+
+/** Bemor hali baholamagan qabul: "Qabul qanday o'tdi?" kartasi uchun. */
+export interface PendingRating {
+  ticketId: number;
+  doctorId: number;
+  doctorName: string;
+  departmentName: string;
+  photoUrl: string | null;
 }
 
 /** Shifokorning o'zi bergan ariza (admin tasdiqlashini kutadi). */
@@ -45,6 +62,7 @@ export interface DoctorRequest {
   departmentId: number;
   departmentName: string;
   room: string;
+  photoUrl: string | null;
 }
 
 /** waiting = kutmoqda, called = xonada, done = qabul tugadi, no_show = kelmadi, cancelled = bekor */
@@ -86,8 +104,10 @@ export interface DoctorQueue {
  * returned = navbatga qaytarildi
  * cancelled = registratura bekor qildi
  * break / resumed = shifokor tanaffusga chiqdi / qaytdi
+ * rate    = qabul tugadi, shifokorni baholang (yulduz tugmalari bilan)
  */
-export type NoticeKind = "come" | "ready" | "your_turn" | "skipped" | "returned" | "cancelled" | "break" | "resumed";
+export type NoticeKind =
+  | "come" | "ready" | "your_turn" | "skipped" | "returned" | "cancelled" | "break" | "resumed" | "rate";
 
 export interface Notice {
   telegramId: number;

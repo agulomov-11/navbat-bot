@@ -67,6 +67,22 @@ export function setupBot(
     }
   });
 
+  // Bemor qabuldan keyin yulduz bosdi
+  bot.callbackQuery(/^rate:(\d+):([1-5])$/, async (ctx) => {
+    const [, ticketId, stars] = ctx.match;
+    try {
+      const r = await q.rateVisit(ctx.from.id, Number(ticketId), Number(stars));
+      await ctx.editMessageText(
+        `<b>Rahmat!</b>\n${escapeHtml(r.doctorName)}ga ${"\u2B50".repeat(r.stars)} qo\u2018ydingiz.`,
+        { parse_mode: "HTML" },
+      );
+      await ctx.answerCallbackQuery({ text: "Bahoingiz saqlandi." });
+    } catch (err) {
+      const message = err instanceof AppError ? err.message : "Xatolik yuz berdi.";
+      await ctx.answerCallbackQuery({ text: message, show_alert: true });
+    }
+  });
+
   // Boshqa har qanday xabarga: ilovani ochish tugmasi
   bot.on("message", async (ctx) => {
     const open = notifier.openButton("Ilovani ochish");

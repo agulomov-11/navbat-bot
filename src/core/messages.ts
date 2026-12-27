@@ -23,5 +23,7 @@ export function noticeText(n: Notice): string {
       return `${n.doctorName} tanaffusda.\nNavbatingiz saqlanadi, xavotir olmang.`;
     case "resumed":
       return `${n.doctorName} qabulni davom ettirdi.\n${place}`;
+    case "rate":
+      return `Qabul tugadi. Sog\u2018 bo\u2018ling!\n${n.doctorName} qanday qaradi? Yulduz bilan baholang.`;
   }
 }

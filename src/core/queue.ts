@@ -12,12 +12,14 @@ import type {
   DoctorRequest,
   Notice,
   NoticeKind,
+  PendingRating,
   Role,
   Ticket,
   TicketView,
   User,
 } from "./types.js";
 import { ROLES } from "./types.js";
+import { parsePhoto } from "./photo.js";
 import { cleanName, normalizePhone, tashkentDay } from "./util.js";
 
 export interface QueueOptions {
@@ -57,7 +59,16 @@ function toDoctor(r: any): Doctor {
     onBreak: r.on_break,
     waiting: r.waiting ?? 0,
     current: r.current ?? null,
+    photoUrl: photoUrl(r.id, r.photo_v),
+    rating: r.rating == null ? null : Number(r.rating),
+    ratingCount: r.rating_count ?? 0,
+    served: r.served ?? 0,
   };
+}
+
+/** Rasm manzili. ?v= rasm almashganda telefon eski rasmni ko'rsatmasligi uchun. */
+function photoUrl(doctorId: number, version: number | null | undefined): string | null {
+  return version == null ? null : `/photo/${doctorId}?v=${version}`;
 }
 
 const DOCTOR_SELECT = `
@@ -66,10 +77,17 @@ const DOCTOR_SELECT = `
          (SELECT count(*)::int FROM tickets t
            WHERE t.doctor_id = d.id AND t.day = $1 AND t.status = 'waiting') AS waiting,
          (SELECT t.number FROM tickets t
-           WHERE t.doctor_id = d.id AND t.day = $1 AND t.status = 'called') AS current
+           WHERE t.doctor_id = d.id AND t.day = $1 AND t.status = 'called') AS current,
+         floor(extract(epoch FROM d.photo_at))::int AS photo_v,
+         (SELECT count(*)::int FROM tickets t WHERE t.doctor_id = d.id AND t.status = 'done') AS served,
+         (SELECT round(avg(r.stars), 1)::float8 FROM ratings r WHERE r.doctor_id = d.id) AS rating,
+         (SELECT count(*)::int FROM ratings r WHERE r.doctor_id = d.id) AS rating_count
     FROM doctors d
     JOIN departments dep ON dep.id = d.department_id
    WHERE d.active AND d.approved`;
+
+/** Navbat amallari uchun shifokor qatori (rasm baytlarisiz, ular katta). */
+const DOCTOR_LOCK_COLUMNS = "d.id, d.full_name, d.department_id, d.room, d.user_id, d.accepting, d.on_break, d.active, d.approved";
 
 const TICKET_VIEW_SELECT = `
   SELECT t.*, d.full_name AS doctor_name, d.room, d.on_break, dep.name AS department_name,
@@ -353,12 +371,19 @@ export class QueueService {
     return this.db.transaction(async (tx) => {
       const doctor = await this.lockOwnDoctor(tx, telegramId);
       const day = this.today();
-      await tx.query(
-        `UPDATE tickets SET status = 'done', finished_at = now()
-          WHERE doctor_id = $1 AND day = $2 AND status = 'called'`,
-        [doctor.id, day],
+      const { rows } = await tx.query(
+        `UPDATE tickets t SET status = 'done', finished_at = $3
+          WHERE doctor_id = $1 AND day = $2 AND status = 'called'
+          RETURNING t.*, (SELECT telegram_id FROM users u WHERE u.id = t.user_id) AS telegram_id`,
+        [doctor.id, day, this.now()],
       );
-      return this.callFirstWaiting(tx, doctor, day, []);
+      // Qabuldan chiqqan bemorga: "Shifokorni baholang" (o'zini o'zi qabul qilgan shifokorga emas)
+      const first: Notice[] = [];
+      const finished = rows[0];
+      if (finished && finished.telegram_id != null && finished.user_id !== doctor.user_id) {
+        first.push(this.notice(finished, doctor, "rate", 0));
+      }
+      return this.callFirstWaiting(tx, doctor, day, first);
     });
   }
 
@@ -551,9 +576,10 @@ export class QueueService {
   /** Shifokor arizasi. Admin o'zi ariza bersa, darrov tasdiqlanadi. */
   async requestDoctor(
     telegramId: number,
-    input: { departmentId: number; room: string },
+    input: { departmentId: number; room: string; photo?: string },
   ): Promise<{ request: DoctorRequest; approved: boolean }> {
     const room = this.cleanRoom(input.room);
+    const photo = input.photo ? parsePhoto(input.photo) : null;
     return this.db.transaction(async (tx) => {
       const user = await this.actor(tx, telegramId);
       if (user.role !== "bemor" && user.role !== "admin") {
@@ -589,6 +615,7 @@ export class QueueService {
         );
         id = ins.rows[0].id;
       }
+      if (photo) await tx.query(`UPDATE doctors SET photo = $2, photo_at = now() WHERE id = $1`, [id, photo]);
       return { request: await this.loadRequest(tx, id), approved };
     });
   }
@@ -660,6 +687,100 @@ export class QueueService {
   }
 
   // =====================================================================
+  // SHIFOKOR RASMI
+  // =====================================================================
+
+  /**
+   * Rasmni almashtirish. doctorId berilmasa: o'z profili (ariza kutayotgan bo'lsa ham).
+   * Boshqa shifokorning rasmini faqat admin almashtiradi.
+   */
+  async setDoctorPhoto(telegramId: number, dataUrl: string, doctorId?: number): Promise<Doctor | null> {
+    const photo = parsePhoto(dataUrl);
+    const user = await this.actor(this.db, telegramId);
+    let id: number;
+    if (doctorId === undefined) {
+      const { rows } = await this.db.query(`SELECT id FROM doctors WHERE user_id = $1 AND active`, [user.id]);
+      if (!rows[0]) throw new AppError("FORBIDDEN", "Avval shifokor sifatida ariza bering.");
+      id = rows[0].id;
+    } else {
+      this.requireRole(user, ["admin"]);
+      id = doctorId;
+    }
+    const { rows } = await this.db.query(
+      `UPDATE doctors SET photo = $2, photo_at = now() WHERE id = $1 AND active RETURNING approved`,
+      [id, photo],
+    );
+    if (!rows[0]) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
+    return rows[0].approved ? this.loadDoctor(this.db, id, this.today()) : null;
+  }
+
+  /** Rasm baytlari (sahifadagi <img> uchun). Ro'yxatdan olingan shifokorniki ko'rsatilmaydi. */
+  async doctorPhoto(doctorId: number): Promise<Buffer | null> {
+    const { rows } = await this.db.query(`SELECT photo FROM doctors WHERE id = $1 AND active`, [doctorId]);
+    return rows[0]?.photo ? Buffer.from(rows[0].photo) : null;
+  }
+
+  // =====================================================================
+  // BAHO (YULDUZ)
+  // Faqat haqiqiy qabuldan keyin: navbat shu bemorniki va "done" bo'lishi kerak.
+  // Bitta bemor bitta shifokorga bitta baho: qayta baholasa, eskisi almashadi.
+  // =====================================================================
+
+  /** Qabuldan keyin necha kun ichida baho berish mumkin. */
+  static readonly RATE_DAYS = 7;
+
+  async rateVisit(telegramId: number, ticketId: number, stars: number): Promise<{ doctorName: string; stars: number }> {
+    if (!Number.isInteger(stars) || stars < 1 || stars > 5) throw new AppError("BAD_INPUT", "1 dan 5 gacha yulduz tanlang.");
+    const user = await this.actor(this.db, telegramId);
+    const { rows } = await this.db.query(
+      `SELECT t.id, t.doctor_id, t.status, t.finished_at, d.full_name, d.user_id AS doctor_user_id
+         FROM tickets t JOIN doctors d ON d.id = t.doctor_id
+        WHERE t.id = $1 AND t.user_id = $2`,
+      [ticketId, user.id],
+    );
+    const t = rows[0];
+    if (!t) throw new AppError("NOT_FOUND", "Navbat topilmadi.");
+    if (t.status !== "done") throw new AppError("BAD_INPUT", "Baho faqat qabuldan keyin beriladi.");
+    if (t.doctor_user_id === user.id) throw new AppError("FORBIDDEN", "O\u2018zingizga baho bera olmaysiz.");
+    const ageDays = (this.now().getTime() - new Date(t.finished_at).getTime()) / 86_400_000;
+    if (ageDays > QueueService.RATE_DAYS) throw new AppError("BAD_INPUT", "Bu qabulga baho berish muddati o\u2018tgan.");
+
+    await this.db.query(
+      `INSERT INTO ratings (doctor_id, user_id, ticket_id, stars, updated_at) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (doctor_id, user_id) DO UPDATE
+         SET ticket_id = EXCLUDED.ticket_id, stars = EXCLUDED.stars, updated_at = EXCLUDED.updated_at`,
+      [t.doctor_id, user.id, t.id, stars, this.now()],
+    );
+    return { doctorName: t.full_name, stars };
+  }
+
+  /** Bemor hali baholamagan oxirgi qabullar (har shifokordan bittasi, oxirgi 2 kun). */
+  async pendingRatings(telegramId: number): Promise<PendingRating[]> {
+    const user = await this.getUser(telegramId);
+    if (!user) return [];
+    const { rows } = await this.db.query(
+      `SELECT DISTINCT ON (t.doctor_id) t.id, t.doctor_id, d.full_name, dep.name AS department_name,
+              floor(extract(epoch FROM d.photo_at))::int AS photo_v
+         FROM tickets t
+         JOIN doctors d ON d.id = t.doctor_id
+         JOIN departments dep ON dep.id = d.department_id
+        WHERE t.user_id = $1 AND t.status = 'done' AND t.finished_at > $2
+          AND d.active AND (d.user_id IS NULL OR d.user_id <> $1)
+          AND NOT EXISTS (SELECT 1 FROM ratings r
+                           WHERE r.doctor_id = t.doctor_id AND r.user_id = $1 AND r.ticket_id >= t.id)
+        ORDER BY t.doctor_id, t.finished_at DESC`,
+      [user.id, new Date(this.now().getTime() - 2 * 86_400_000)],
+    );
+    return rows.map((r) => ({
+      ticketId: r.id,
+      doctorId: r.doctor_id,
+      doctorName: r.full_name,
+      departmentName: r.department_name,
+      photoUrl: photoUrl(r.doctor_id, r.photo_v),
+    }));
+  }
+
+  // =====================================================================
   // ICHKI YORDAMCHILAR
   // =====================================================================
 
@@ -673,7 +794,7 @@ export class QueueService {
   private async loadRequest(sql: Sql, doctorId: number): Promise<DoctorRequest> {
     const { rows } = await sql.query(
       `SELECT d.id, d.full_name, d.department_id, dep.name AS department_name, d.room,
-              u.phone, u.telegram_id
+              u.phone, u.telegram_id, floor(extract(epoch FROM d.photo_at))::int AS photo_v
          FROM doctors d
          JOIN departments dep ON dep.id = d.department_id
          JOIN users u ON u.id = d.user_id
@@ -690,6 +811,7 @@ export class QueueService {
       departmentId: r.department_id,
       departmentName: r.department_name,
       room: r.room,
+      photoUrl: photoUrl(r.id, r.photo_v),
     };
   }
 
@@ -756,7 +878,7 @@ export class QueueService {
     const user = await this.actor(tx, telegramId);
     this.requireRole(user, DOCTOR_ROLES);
     const { rows } = await tx.query(
-      `SELECT * FROM doctors WHERE user_id = $1 AND active AND approved FOR UPDATE`,
+      `SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d WHERE user_id = $1 AND active AND approved FOR UPDATE`,
       [user.id],
     );
     if (!rows[0]) {
@@ -767,7 +889,7 @@ export class QueueService {
 
   private async lockDoctorOfTicket(tx: Sql, ticketId: number): Promise<any> {
     const { rows } = await tx.query(
-      `SELECT d.* FROM doctors d JOIN tickets t ON t.doctor_id = d.id WHERE t.id = $1 FOR UPDATE OF d`,
+      `SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d JOIN tickets t ON t.doctor_id = d.id WHERE t.id = $1 FOR UPDATE OF d`,
       [ticketId],
     );
     if (!rows[0]) throw new AppError("NOT_FOUND", "Navbat topilmadi.");
@@ -792,7 +914,7 @@ export class QueueService {
     p: { userId: number | null; name: string; phone: string | null; createdBy: number },
   ): Promise<number> {
     const day = this.today();
-    const { rows } = await tx.query(`SELECT * FROM doctors WHERE id = $1 AND active AND approved FOR UPDATE`, [doctorId]);
+    const { rows } = await tx.query(`SELECT ${DOCTOR_LOCK_COLUMNS} FROM doctors d WHERE id = $1 AND active AND approved FOR UPDATE`, [doctorId]);
     const doctor = rows[0];
     if (!doctor) throw new AppError("NOT_FOUND", "Shifokor topilmadi.");
     if (!doctor.accepting) throw new AppError("DOCTOR_NOT_ACCEPTING", "Bu shifokorda bugun qabul yo\u2018q.");

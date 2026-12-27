@@ -16,6 +16,13 @@ function boldFirstLine(text: string): string {
   return [`<b>${escapeHtml(first)}</b>`, ...rest.map(escapeHtml)].join("\n");
 }
 
+/** Qabuldan keyin: 1 dan 5 gacha yulduz tugmalari. Bosilsa bot "rate:<navbat>:<yulduz>" oladi. */
+export function starButtons(ticketId: number): InlineKeyboard {
+  const keyboard = new InlineKeyboard();
+  for (let stars = 1; stars <= 5; stars++) keyboard.text(`${stars} \u2B50`, `rate:${ticketId}:${stars}`);
+  return keyboard;
+}
+
 export class Notifier {
   constructor(
     private readonly api: Api,
@@ -35,12 +42,12 @@ export class Notifier {
 
   async sendNotices(notices: Notice[]): Promise<void> {
     for (const n of notices) {
-      await this.send(n.telegramId, boldFirstLine(noticeText(n)));
+      await this.send(n.telegramId, boldFirstLine(noticeText(n)), n.kind === "rate" ? starButtons(n.ticketId) : undefined);
     }
   }
 
   /** text HTML ko'rinishida (kerakli joylari escapeHtml qilingan bo'lishi kerak). */
-  async send(chatId: number, text: string, button = this.openButton()): Promise<void> {
+  async send(chatId: number, text: string, button: InlineKeyboard | undefined = this.openButton()): Promise<void> {
     try {
       await this.api.sendMessage(chatId, text, { parse_mode: "HTML", reply_markup: button });
     } catch (err) {

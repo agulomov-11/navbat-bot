@@ -3,7 +3,8 @@
 __HOST__ {
 	encode gzip
 	request_body {
-		max_size 64KB
+		# shifokor rasmi ~100KB, qolgan so'rovlar juda kichik
+		max_size 600KB
 	}
 	reverse_proxy 127.0.0.1:8790
 }
