@@ -46,7 +46,9 @@ describe("navbat raqami", () => {
   });
 
   it("bir vaqtda 50 kishi bossa ham raqamlar takrorlanmaydi", async () => {
-    const { q, doctorA, patient } = env;
+    const { q, db, doctorA, patient } = env;
+    // 50 kishi bir kunga sig'ishi uchun: bitta bemorga 5 daqiqa
+    await db.query(`UPDATE doctors SET visit_minutes = 5 WHERE id = $1`, [doctorA]);
     const ids = await Promise.all(Array.from({ length: 50 }, (_, i) => patient(2000 + i)));
     const tickets = await Promise.all(ids.map((id) => q.takeTicket(id, doctorA)));
     const numbers = tickets.map((t) => t.number).sort((a, b) => a - b);
@@ -443,6 +445,15 @@ describe("yuklama", () => {
       const d = await q.addDoctor(ADMIN, { fullName: `Shifokor ${i}`, departmentId, room: `${i + 1}` });
       ids.push(d.id);
     }
+    // Har shifokorga Telegram ulangan (xodim) va 30 kishi sig'sin: bitta bemorga 5 daqiqa
+    await db.query(
+      `INSERT INTO users (telegram_id, full_name, role) SELECT 900000 + g, 'Shifokor ' || g, 'shifokor' FROM generate_series(1, 100) g`,
+    );
+    await db.query(
+      `UPDATE doctors d SET visit_minutes = 5, user_id = u.id
+         FROM users u WHERE u.telegram_id = 900000 + (SELECT count(*) FROM doctors x WHERE x.id <= d.id AND x.full_name LIKE 'Shifokor %')
+          AND d.full_name LIKE 'Shifokor %'`,
+    );
     // 3000 bemorni to'g'ridan-to'g'ri bazaga yozamiz (tezroq bo'lishi uchun)
     await db.query(
       `INSERT INTO users (telegram_id, full_name, phone)

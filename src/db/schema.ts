@@ -44,6 +44,14 @@ CREATE INDEX IF NOT EXISTS doctors_department_idx ON doctors (department_id);
 -- Shifokor rasmi (JPEG, kichraytirilgan, GPS kabi ma'lumotlarsiz). photo_at = rasm yangilangan vaqt.
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS photo BYTEA;
 ALTER TABLE doctors ADD COLUMN IF NOT EXISTS photo_at TIMESTAMPTZ;
+-- Ish vaqti (kun boshidan daqiqa): 540 = 9:00, 1020 = 17:00, obed 750-810 = 12:30-13:30.
+-- work_days: "123456" = dushanbadan shanbagacha. visit_minutes: bitta bemorga taxminan necha daqiqa.
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS work_start    SMALLINT NOT NULL DEFAULT 540;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS work_end      SMALLINT NOT NULL DEFAULT 1020;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS lunch_start   SMALLINT NOT NULL DEFAULT 750;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS lunch_end     SMALLINT NOT NULL DEFAULT 810;
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS work_days     TEXT     NOT NULL DEFAULT '123456';
+ALTER TABLE doctors ADD COLUMN IF NOT EXISTS visit_minutes SMALLINT NOT NULL DEFAULT 20;
 
 -- Har shifokorda har kuni raqam 1 dan boshlanadi. Shu jadval oxirgi berilgan raqamni saqlaydi.
 CREATE TABLE IF NOT EXISTS daily_counters (

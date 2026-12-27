@@ -53,6 +53,26 @@ Telefon rasmni o'zi 512×512 ga kichraytirib yuboradi (~60 KB). Server faqat JPE
 rasm ichidagi qo'shimcha ma'lumotlarni (EXIF: GPS joylashuv, telefon modeli) olib tashlaydi.
 Rasm bazada saqlanadi (`doctors.photo`), shuning uchun zaxira nusxaga ham kiradi.
 
+### Ish vaqti va "soat nechada kiraman?"
+
+Har shifokorning o'z jadvali bor. Boshida hammaga bir xil: **Du–Sh, 09:00–17:00, obed 12:30–13:30,
+bitta bemorga ~20 daqiqa**. Shifokor buni «Profilim → Ish vaqtini o'zgartirish» da, admin esa shifokor
+sahifasida o'zgartiradi.
+
+- **Kirish vaqti.** Bemor ekranida: "Taxminan 10:40 da kirasiz" va "Klinikaga 10:25 gacha yetib keling"
+  (kirishidan 15 daqiqa oldin). Hisob: xonadagi bemor chiqquncha qolgan vaqt + oldidagilar soni × o'rtacha
+  vaqt. Obedga to'g'ri kelsa, obeddan keyinga suriladi.
+- **O'rtacha vaqt o'zi o'rganiladi.** 5 ta qabuldan keyin ilova oxirgi 30 ta qabulning o'rtasini
+  (mediana) oladi: shifokor bemorni 15 daqiqada qabul qilsa, hisob ham 15 daqiqaga o'tadi.
+- **Qachon kirishni bemor taxmin qilmaydi.** Shifokor «Keyingisi» ni bosishi bilan bot "Navbatingiz keldi,
+  hozir kiring!" deydi, ekran yashil bo'ladi. Vaqt faqat qachon yo'lga chiqishni bilish uchun.
+- **Xabarlar.** Navbatiga ~30 daqiqa qolganda (yoki oldida 3 kishi qolganda, qaysi biri oldin bo'lsa)
+  "yetib keling", 1 kishi qolganda "eshik oldida kuting". Server har daqiqada tekshiradi.
+- **Navbat yopiladi:** dam olish kuni, ish tugagach, va bugungi ish vaqtiga boshqa bemor sig'masa
+  ("Bugun navbat to'ldi"). Registratura kun to'lsa ham yoza oladi. Ish boshlanmasdan (masalan, 7:30 da)
+  navbat olsa bo'ladi.
+- Telegrami hali ulanmagan shifokorga bemorlar navbat ololmaydi (uni «Keyingisi» bilan yurgizadigan odam yo'q).
+
 ## Shifokor qanday qo'shiladi
 
 1. Shifokor botga kiradi → **«Men shifokorman»** tugmasi (yoki `/shifokor`).
@@ -109,6 +129,7 @@ src/
     queue.ts         NAVBAT MANTIQI: hamma qoidalar shu yerda (eng muhim fayl)
     types.ts         turlar: User, Doctor, Ticket, Notice...
     messages.ts      chatga boradigan xabar matnlari
+    schedule.ts      ish vaqti, obed va taxminiy kirish vaqti hisobi (bazasiz, alohida tekshiriladi)
     util.ts          Toshkent kuni, telefon va ismni tozalash
     errors.ts        foydalanuvchiga ko'rsatiladigan xatolar
   db/

@@ -135,6 +135,8 @@ export function createApp(opts: {
     if (!r.approved) void notifyAdminsAboutRequest(q, notifier, r.request);
     return r;
   });
+  route("post", "/doctor/schedule", (tg, b) => q.setSchedule(tg, b));
+  route("post", "/admin/doctors/:id/schedule", (tg, b, req) => q.setSchedule(tg, b, id(req)));
   route("post", "/doctor/photo", async (tg, b) => ({ doctor: await q.setDoctorPhoto(tg, b.photo) }));
 
   // ---------- admin ----------

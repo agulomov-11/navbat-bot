@@ -336,3 +336,20 @@ button.card:active, .main-tile:active, .tile:active, .chip:active, .btn:active:n
   position: absolute; right: 2px; bottom: 2px; width: 38px; height: 38px; border-radius: 50%; background: var(--bl);
   display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 3px var(--bg);
 }
+
+/* ---- Ish vaqti va taxminiy kirish vaqti ---- */
+.pill.blue { background: #dbe8ff; color: #123f8f; }
+.night .pill.blue { background: #142a52; color: #9cc0ff; }
+.eta-line { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 14px; font-weight: 600; color: var(--ac); }
+.eta-line.big { font-size: 15px; margin-top: 8px; }
+.eta-hero { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; padding: 8px 14px;
+  border-radius: 99px; background: rgba(255,255,255,.18); font-size: 17px; }
+.eta-hero b { font-size: 20px; }
+.box .come { font-weight: 700; font-size: 17px; margin: 6px 0 8px; }
+.day-note { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: 14px;
+  background: #fff0c2; color: #5b4300; font-weight: 600; }
+.night .day-note { background: #3a2e0c; color: #ffdf8a; }
+.time-pair { display: flex; align-items: center; gap: 10px; }
+.time-pair .field { flex: 1; min-width: 0; text-align: center; font-size: 18px; }
+.chips.week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.chips.week .chip { padding-left: 0; padding-right: 0; text-align: center; }

@@ -48,6 +48,7 @@ const ICON = {
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
   steto: '<path d="M5 3v6a5 5 0 0 0 10 0V3"/><path d="M10 14v2a5 5 0 0 0 10 0v-3"/><circle cx="20" cy="11" r="2"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/>',
   // yo'nalishlar (bazadagi departments.icon shu nomlardan biri)
   koz: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>',
@@ -619,12 +620,12 @@ async function screenPatient(s) {
     const look = SECTION_LOOK[group.name] || { icon: "tish", tone: "blue" };
     const ids = group.deps.map((d) => d.id);
     const inSection = doctors.filter((d) => ids.includes(d.departmentId));
-    const working = inSection.filter((d) => d.accepting && !d.onBreak).length;
+    const working = inSection.filter((d) => canTake(d)).length;
     return h("button", { type: "button", class: `main-tile ${look.tone}`, onclick: () => go(screenSection, group.name) },
       h("span", { class: "main-tile-icon" }, icon(look.icon, 40)),
       h("span", { class: "grow" },
         h("b", {}, group.name),
-        h("small", {}, inSection.length ? `${inSection.length} ta shifokor` + (working ? ` · ${working} tasi qabulda` : "") : "Tez orada")),
+        h("small", {}, inSection.length ? `${inSection.length} ta shifokor` + (working ? ` · ${working} tasiga navbat bor` : "") : "Tez orada")),
       icon("chevron", 26));
   });
 
@@ -704,19 +705,48 @@ async function screenSection(s, sectionName) {
   every(s, 15000, load);
 }
 
-/** Shifokor kartasi (ro'yxatlarda): rasm, ism, yo'nalish, yulduz, kutayotganlar. */
+/** Bemor hozir shu shifokorga navbat ola oladimi? (Server baribir o'zi tekshiradi.) */
+const canTake = (d) => Boolean(d.userId) && d.accepting && !d.onBreak && !d.full;
+
+/** Shifokorning bugungi holati: [rang, matn] */
+function doctorStatus(d) {
+  const s = d.schedule;
+  if (!d.userId) return ["grey", "Tez orada"];
+  if (d.dayState === "dayoff") return ["grey", "Bugun dam olish kuni"];
+  if (d.dayState === "after") return ["grey", "Bugungi qabul tugadi"];
+  if (!d.accepting) return ["grey", "Bugun qabul yo‘q"];
+  if (d.onBreak) return ["yellow", "Tanaffusda"];
+  if (d.full) return ["grey", "Bugun navbat to‘ldi"];
+  if (d.dayState === "lunch") return ["yellow", `Obed, ${s.lunchEnd} gacha`];
+  if (d.dayState === "before") return ["blue", `Qabul ${s.workStart} da boshlanadi`];
+  return ["green", "Qabulda"];
+}
+
+/** Hozir navbat olsa qachon kiradi: qisqa matn */
+function nextText(d, long) {
+  if (d.waiting === 0 && !d.current && d.dayState === "open") return long ? "Navbat yo‘q: hozir olsangiz, darrov kirasiz" : "Navbat yo‘q, darrov kirasiz";
+  return long ? `Hozir navbat olsangiz, taxminan ${d.nextAt} da kirasiz` : `Hozir olsangiz ~${d.nextAt} da`;
+}
+
+/** "09:00–17:00, obed 12:30–13:30" */
+function hoursText(s) {
+  const lunch = s.lunchStart === s.lunchEnd ? "obedsiz" : `obed ${s.lunchStart}–${s.lunchEnd}`;
+  return `${s.workStart}–${s.workEnd}, ${lunch}`;
+}
+
+/** Shifokor kartasi (ro'yxatlarda): rasm, ism, yo'nalish, yulduz, holati, kutayotganlar. */
 function doctorCard(d, onclick, showDepartment) {
-  const off = !d.accepting || d.onBreak;
+  const open = canTake(d);
+  const [tone, text] = doctorStatus(d);
   const where = showDepartment ? `${d.departmentName} · ${d.room}-xona` : `${d.room}-xona`;
-  return h("button", { type: "button", class: "card doc-card" + (off ? " off" : ""), onclick },
+  return h("button", { type: "button", class: "card doc-card" + (open ? "" : " off"), onclick },
     avatar(d, 56),
     h("div", { class: "grow" },
       h("div", { class: "name" }, d.fullName),
       h("div", { class: "meta" }, where),
-      h("div", { class: "doc-line" }, ratingLine(d),
-        !d.accepting ? h("span", { class: "pill grey" }, "Bugun qabul yo‘q")
-          : d.onBreak ? h("span", { class: "pill yellow" }, "Tanaffusda") : null)),
-    !off && h("div", { class: "count" }, h("b", {}, d.waiting), h("span", {}, "kutmoqda")));
+      h("div", { class: "doc-line" }, ratingLine(d), h("span", { class: "pill " + tone }, text)),
+      open && d.nextAt && h("div", { class: "eta-line" }, icon("clock", 16), nextText(d, false))),
+    open && h("div", { class: "count" }, h("b", {}, d.waiting), h("span", {}, "kutmoqda")));
 }
 
 /** Hamma shifokorlar (pastki menyudagi "Shifokorlar"). */
@@ -744,7 +774,7 @@ async function screenDoctors(s, department) {
 
 /** Shifokor sahifasi ichidagi asosiy qism (bemor ham, shifokorning o'zi ham shuni ko'radi). */
 function doctorProfile(d) {
-  const status = !d.accepting ? ["grey", "Bugun qabul yo‘q"] : d.onBreak ? ["yellow", "Tanaffusda"] : ["green", "Hozir qabulda"];
+  const status = doctorStatus(d);
   const rounded = Math.round(d.rating || 0);
   return [
     h("div", { class: "profile" },
@@ -763,7 +793,14 @@ function doctorProfile(d) {
       icon("list", 26, "var(--ac)"),
       h("div", { class: "grow" },
         h("div", { class: "name" }, `Bugun navbatda: ${d.waiting} kishi`),
-        h("div", { class: "meta" }, d.current ? `Hozir ichkarida ${d.current}-raqam` : "Hozir xonada hech kim yo‘q"))),
+        h("div", { class: "meta" }, d.current ? `Hozir ichkarida ${d.current}-raqam` : "Hozir xonada hech kim yo‘q"),
+        canTake(d) && d.nextAt && h("div", { class: "eta-line big" }, icon("clock", 18), nextText(d, true)))),
+    h("div", { class: "card today" },
+      icon("clock", 26, "var(--ac)"),
+      h("div", { class: "grow" },
+        h("div", { class: "name" }, `Ish vaqti: ${d.schedule.daysText}`),
+        h("div", { class: "meta" }, hoursText(d.schedule)),
+        h("div", { class: "meta" }, `Bitta bemorga o‘rtacha ~${d.avgMinutes} daqiqa`))),
     h("div", { class: "trust" }, icon("shield", 22, "var(--green)"),
       h("span", {}, "Baholarni faqat shu shifokor qabulida bo‘lgan bemorlar qo‘yadi. Har bir bemor bitta baho beradi.")),
   ];
@@ -776,14 +813,14 @@ async function screenDoctorInfo(s, doctorId) {
     if (!d) {
       return view(s, { body: [spacer(), title("Shifokor topilmadi", "Ro‘yxatdan olib tashlangan bo‘lishi mumkin."), spacer()] });
     }
-    const off = !d.accepting || d.onBreak;
+    const open = canTake(d);
     view(s, {
       body: doctorProfile(d),
-      foot: [off
-        ? btn("", d.onBreak ? "Shifokor tanaffusda" : "Bugun qabul yo‘q", null)
-        : btn("primary", `Navbat olish · ${d.waiting + 1}-bo‘lasiz`, () => takeTicket(d))],
+      foot: [open
+        ? btn("primary", `Navbat olish · ~${d.nextAt} da`, () => takeTicket(d))
+        : btn("", doctorStatus(d)[1], null)],
     });
-    if (off) $("foot").querySelector("button").disabled = true;
+    if (!open) $("foot").querySelector("button").disabled = true;
   };
   await load();
   every(s, 10000, load);
@@ -812,8 +849,16 @@ async function screenMyTickets(s) {
   });
 }
 
+/** "10:40" dan 15 daqiqa oldin -> "10:25" */
+function minusMinutes(hm, minutes) {
+  const [h, m] = hm.split(":").map(Number);
+  const total = Math.max(0, h * 60 + m - minutes);
+  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+}
+
 async function takeTicket(doctor) {
-  if (!(await ask(`${doctor.fullName}, ${doctor.room}-xona.\nNavbat olasizmi?`))) return;
+  const when = doctor.nextAt ? `\nTaxminan ${doctor.nextAt} da kirasiz.` : "";
+  if (!(await ask(`${doctor.fullName}, ${doctor.room}-xona.${when}\nNavbat olasizmi?`))) return;
   try {
     const ticket = await api("/tickets", { doctorId: doctor.id });
     haptic("success");
@@ -895,6 +940,10 @@ async function screenTicket(s, ticketId) {
 
     // ko'k: kutmoqda
     const shown = Math.min(t.ahead, 7);
+    // Klinikaga qachon kelish kerak: kirishidan ~15 daqiqa oldin
+    const comeText = t.etaMinutes == null ? null
+      : t.etaMinutes <= 20 ? "Klinikaga hozir yo‘l oling."
+      : `Klinikaga ${minusMinutes(t.etaAt, 15)} gacha yetib keling.`;
     const people = h("div", { class: "people" },
       Array.from({ length: shown }, () => icon("person", 34, "#fff")),
       t.ahead > shown && h("b", {}, `+${t.ahead - shown}`),
@@ -903,14 +952,17 @@ async function screenTicket(s, ticketId) {
       tone: "blue",
       body: [
         h("div", { class: "hero" }, h("h2", {}, "Sizning raqamingiz"), number, room,
-          h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`)),
+          h("div", { class: "who" }, `${t.departmentName}, ${t.doctorName}`),
+          t.etaAt && h("div", { class: "eta-hero" }, icon("clock", 22, "#fff"), "Taxminan ", h("b", {}, t.etaAt), " da kirasiz")),
         spacer(),
         h("div", { class: "box" },
           h("div", { class: "title" }, `Oldingizda ${t.ahead} kishi`),
           people,
+          comeText && h("div", { class: "come" }, comeText),
           h("div", {}, t.doctorOnBreak
             ? "Shifokor hozir tanaffusda. Navbatingiz saqlanadi."
-            : "Ilovani yopsangiz ham bo‘ladi: 3 kishi qolganda bot xabar yuboradi.")),
+            : "Vaqt taxminiy: oldingilar tez chiqsa, ertaroq chaqirilasiz. Ilovani yopsangiz ham bo‘ladi: " +
+              "navbatingizga ~30 daqiqa qolganda va kirish vaqti kelganda bot xabar beradi.")),
       ],
       foot: [cancelButton(t)],
     });
@@ -1088,6 +1140,9 @@ async function screenDoctor(s) {
           h("div", { class: "grow" }, h("b", {}, lastSkipped.number), " kelmadi deb belgilandi"),
           returnButton(lastSkipped, "yellow")),
         !d.accepting && h("div", { class: "note error" }, "«Bugun qabul yo‘q» yoqilgan: bemorlar yangi navbat ololmaydi."),
+        d.accepting && d.dayState !== "open" && h("div", { class: "day-note" }, icon("clock", 20), doctorStatus(d)[1]),
+        d.accepting && d.full && d.dayState === "open" &&
+          h("div", { class: "day-note" }, icon("clock", 20), "Bugungi ish vaqtiga navbat to‘ldi: bemorlar yangi navbat ololmaydi (registratura yoza oladi)."),
         h("div", { class: "doc-line" }, ratingLine(d), h("span", { class: "note" }, `· ${d.served} bemor qabul qilgan`)),
         h("div", { class: "section" }, `Kutmoqda: ${q.waiting.length} kishi`),
         h("div", { class: "list" }, q.waiting.map((t) => patientRow(t))),
@@ -1136,12 +1191,76 @@ async function screenMyProfile(s) {
     view(s, {
       sub: "shifokor",
       body: [h("div", { class: "note center" }, "Bemorlar sahifangizni shunday ko‘radi"), ...doctorProfile(me.doctor)],
-      foot: [btn("primary", me.doctor.photoUrl ? "Rasmni almashtirish" : "Rasm yuklash", async () => {
-        if (await choosePhotoAndSend("/doctor/photo")) await load();
-      })],
+      foot: [
+        btn("primary", me.doctor.photoUrl ? "Rasmni almashtirish" : "Rasm yuklash", async () => {
+          if (await choosePhotoAndSend("/doctor/photo")) await load();
+        }),
+        btn("", "Ish vaqtini o‘zgartirish", () => go(screenSchedule, me.doctor, "/doctor/schedule")),
+      ],
     });
   };
   await load();
+}
+
+const WEEK = [["1", "Du"], ["2", "Se"], ["3", "Ch"], ["4", "Pa"], ["5", "Ju"], ["6", "Sh"], ["7", "Ya"]];
+
+/** Ish vaqti, obed, ish kunlari va bitta bemorga vaqt. Shifokor o'zi yoki admin. */
+function screenSchedule(s, doctor, path) {
+  const sc = doctor.schedule;
+  const hasLunch = sc.lunchStart !== sc.lunchEnd;
+  const time = (value, label) => h("input", { class: "field", type: "time", value, "aria-label": label });
+  const workStart = time(sc.workStart, "Ish boshlanishi");
+  const workEnd = time(sc.workEnd, "Ish tugashi");
+  const lunchStart = time(hasLunch ? sc.lunchStart : "12:30", "Obed boshlanishi");
+  const lunchEnd = time(hasLunch ? sc.lunchEnd : "13:30", "Obed tugashi");
+  let lunch = hasLunch;
+  let days = new Set(sc.workDays);
+  let minutes = sc.visitMinutes;
+
+  const pair = (a, b) => h("div", { class: "time-pair" }, a, h("span", {}, "—"), b);
+  const lunchBox = h("div", {});
+  const dayChips = h("div", { class: "chips week" });
+  const minuteChips = h("div", { class: "chips" });
+  const paint = () => {
+    lunchBox.replaceChildren(...(lunch ? [pair(lunchStart, lunchEnd)] : []),
+      h("button", { type: "button", class: "link-btn", onclick: () => { lunch = !lunch; paint(); } },
+        lunch ? "Obed yo‘q" : "Obed qo‘shish"));
+    dayChips.replaceChildren(...WEEK.map(([n, name]) => h("button", {
+      type: "button", class: "chip" + (days.has(n) ? " on" : ""), "aria-pressed": String(days.has(n)),
+      onclick: () => { days.has(n) ? days.delete(n) : days.add(n); paint(); },
+    }, name)));
+    const options = [...new Set([10, 15, 20, 30, 45, 60, minutes])].sort((a, b) => a - b);
+    minuteChips.replaceChildren(...options.map((m) => h("button", {
+      type: "button", class: "chip" + (m === minutes ? " on" : ""),
+      onclick: () => { minutes = m; paint(); },
+    }, `${m} daq`)));
+  };
+  paint();
+
+  view(s, {
+    sub: path.startsWith("/admin") ? "admin" : "shifokor",
+    body: [
+      title("Ish vaqti", doctor.fullName),
+      h("div", { class: "label" }, "Ish vaqti"), pair(workStart, workEnd),
+      h("div", { class: "label" }, "Obed"), lunchBox,
+      h("div", { class: "label" }, "Ish kunlari"), dayChips,
+      h("div", { class: "label" }, "Bitta bemorga taxminan"), minuteChips,
+      h("div", { class: "note" },
+        "Bemorlar shu vaqtlar bo‘yicha “taxminan soat nechada kiraman” ni ko‘radi. " +
+        "5 ta qabuldan keyin ilova haqiqiy o‘rtacha vaqtni o‘zi hisoblaydi" +
+        (doctor.avgMinutes !== sc.visitMinutes ? ` (hozir ~${doctor.avgMinutes} daqiqa).` : ".")),
+    ],
+    foot: [btn("green", "Saqlash", act(async () => {
+      await api(path, {
+        workStart: workStart.value, workEnd: workEnd.value,
+        lunchStart: lunch ? lunchStart.value : "", lunchEnd: lunch ? lunchEnd.value : "",
+        workDays: [...days].join(""), visitMinutes: minutes,
+      });
+      haptic("success");
+      toast("Ish vaqti saqlandi.");
+      back();
+    }))],
+  });
 }
 
 /** Navbatdagi bemor qatori: raqam + ism (+ tugma). */
@@ -1353,8 +1472,9 @@ async function screenAdminDoctor(s, doctorId) {
         btn("", d.photoUrl ? "Rasmni almashtirish" : "Rasm yuklash", async () => {
           if (await choosePhotoAndSend(`/admin/doctors/${d.id}/photo`)) await load();
         }),
-        !d.userId && h("div", { class: "note" }, "Bu profilga xodim ulanmagan. «Xodimlar va rollar» bo‘limida unga shifokor rolini bering."),
+        !d.userId && h("div", { class: "note" }, "Bu profilga xodim ulanmagan: bemorlar unga hozircha navbat ololmaydi. «Xodimlar va rollar» bo‘limida unga shifokor rolini bering."),
         btn("", "Navbatini ko‘rish", () => go(screenRegDoctor, d.id)),
+        btn("", `Ish vaqti: ${d.schedule.daysText}, ${hoursText(d.schedule)}`, () => go(screenSchedule, d, `/admin/doctors/${d.id}/schedule`)),
         btn("", d.accepting ? "Bugun qabul yo‘q deb belgilash" : "Qabulni ochish", act(async () => {
           await api("/doctor/accepting", { doctorId: d.id, accepting: !d.accepting });
           await load();

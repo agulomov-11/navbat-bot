@@ -42,6 +42,30 @@ export interface Doctor {
   ratingCount: number;
   /** Jami nechta bemorni qabul qilgan (navbati "done") */
   served: number;
+  /** Ish vaqti: "09:00" ko'rinishida */
+  schedule: ScheduleView;
+  /** Bitta bemorga o'rtacha necha daqiqa (oxirgi qabullardan; tarix kam bo'lsa jadvaldagi raqam) */
+  avgMinutes: number;
+  /** Bugun hozir: dam olish kuni / ish boshlanmagan / qabulda / obed / ish tugagan */
+  dayState: DayState;
+  /** Hozir navbat olsa, taxminan soat nechada kiradi ("11:20"). Navbat yopiq bo'lsa null */
+  nextAt: string | null;
+  /** Bugungi ish vaqtiga boshqa bemor sig'maydi */
+  full: boolean;
+}
+
+export type DayState = "dayoff" | "before" | "open" | "lunch" | "after";
+
+export interface ScheduleView {
+  workStart: string;
+  workEnd: string;
+  lunchStart: string;
+  lunchEnd: string;
+  /** "123456" = dushanbadan shanbagacha */
+  workDays: string;
+  /** Matn ko'rinishida: "Du–Sh" */
+  daysText: string;
+  visitMinutes: number;
 }
 
 /** Bemor hali baholamagan qabul: "Qabul qanday o'tdi?" kartasi uchun. */
@@ -86,6 +110,10 @@ export interface TicketView extends Ticket {
   doctorOnBreak: boolean;
   /** Oldida kutayotganlar soni (xonadagi odam hisobga kirmaydi). */
   ahead: number;
+  /** Taxminan soat nechada kiradi ("10:40"); xonada bo'lsa null */
+  etaAt: string | null;
+  /** Taxminan necha daqiqadan keyin kiradi */
+  etaMinutes: number | null;
 }
 
 export interface DoctorQueue {
@@ -117,4 +145,7 @@ export interface Notice {
   room: string;
   doctorName: string;
   ahead: number;
+  /** "come" xabari uchun: taxminan necha daqiqadan keyin va soat nechada */
+  etaMinutes?: number | null;
+  etaAt?: string | null;
 }

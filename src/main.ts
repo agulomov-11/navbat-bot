@@ -53,9 +53,19 @@ async function main() {
   await syncMenu();
   const timer = setInterval(syncMenu, 15_000);
 
+  // 6) Har daqiqa: navbatiga ~30 daqiqa qolgan bemorlarga "yetib keling" xabari
+  const ticker = setInterval(async () => {
+    try {
+      await notifier.sendNotices(await q.tick());
+    } catch (err) {
+      console.warn("Vaqt tekshiruvi xatosi:", (err as Error).message);
+    }
+  }, 60_000);
+
   // To'xtatilganda hammasini tartib bilan yopamiz (bazani buzmaslik uchun)
   const stop = async () => {
     clearInterval(timer);
+    clearInterval(ticker);
     await bot.stop();
     server.close();
     await db.close();

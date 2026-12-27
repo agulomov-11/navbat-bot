@@ -6,7 +6,10 @@ export function noticeText(n: Notice): string {
   const place = `Raqamingiz ${n.number}, ${n.room}-xona.`;
   switch (n.kind) {
     case "come":
-      return `Oldingizda ${n.ahead} kishi qoldi.\nKlinikaga yetib keling.\n${place}`;
+      return n.etaMinutes != null && n.etaAt
+        ? `Navbatingizga taxminan ${n.etaMinutes} daqiqa qoldi (${n.etaAt} atrofida).\n` +
+            `Oldingizda ${n.ahead} kishi. Klinikaga yetib keling.\n${place}`
+        : `Oldingizda ${n.ahead} kishi qoldi.\nKlinikaga yetib keling.\n${place}`;
     case "ready":
       return n.ahead === 0
         ? `Navbatingiz keyingi.\n${n.room}-xona eshigi oldida kuting.`
